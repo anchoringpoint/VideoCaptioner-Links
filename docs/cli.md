@@ -228,10 +228,10 @@ videocaptioner process input.mp4 \
 ### `download` — 下载在线视频
 
 ```bash
-videocaptioner download <URL> [-o 目录]
+videocaptioner download <URL> [--playlist] [-o 目录]
 ```
 
-支持 YouTube、B站等 yt-dlp 支持的平台。
+支持 YouTube、B 站等 yt-dlp 支持的平台。用 `--playlist` 展开链接附带的播放列表和 B 站分 P。下载 YouTube 视频时请安装 Deno。
 
 ---
 

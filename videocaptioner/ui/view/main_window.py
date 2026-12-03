@@ -3,7 +3,7 @@ import os
 import shutil
 
 import psutil
-from PyQt5.QtCore import QSize, QThread, QUrl
+from PyQt5.QtCore import QSize, QUrl
 from PyQt5.QtGui import QDesktopServices, QIcon
 from PyQt5.QtWidgets import QApplication
 from qfluentwidgets import FluentIcon as FIF
@@ -20,7 +20,6 @@ from videocaptioner.config import ASSETS_PATH, GITHUB_REPO_URL
 from videocaptioner.core.constant import INFOBAR_DURATION_FOREVER
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.components.DonateDialog import DonateDialog
-from videocaptioner.ui.thread.version_checker_thread import VersionChecker
 from videocaptioner.ui.view.batch_process_interface import BatchProcessInterface
 from videocaptioner.ui.view.home_interface import HomeInterface
 from videocaptioner.ui.view.llm_logs_interface import LLMLogsInterface
@@ -33,6 +32,7 @@ LOGO_PATH = ASSETS_PATH / "logo.png"
 class MainWindow(FluentWindow):
     def __init__(self):
         super().__init__()
+        self._closing_link_task = False
         self.initWindow()
 
         # 创建子界面
@@ -41,16 +41,6 @@ class MainWindow(FluentWindow):
         self.subtitleStyleInterface = SubtitleStyleInterface(self)
         self.batchProcessInterface = BatchProcessInterface(self)
         self.llmLogsInterface = LLMLogsInterface(self)
-
-        # 初始化版本检查器
-        self.versionChecker = VersionChecker()
-        self.versionChecker.newVersionAvailable.connect(self.onNewVersion)
-        self.versionChecker.announcementAvailable.connect(self.onAnnouncement)
-
-        self.versionThread = QThread()
-        self.versionChecker.moveToThread(self.versionThread)
-        self.versionThread.started.connect(self.versionChecker.perform_check)
-        self.versionThread.start()
 
         # 初始化导航界面
         self.initNavigation()
@@ -94,7 +84,7 @@ class MainWindow(FluentWindow):
         if interface.windowTitle():
             self.setWindowTitle(interface.windowTitle())
         else:
-            self.setWindowTitle(self.tr("卡卡字幕助手 -- VideoCaptioner"))
+            self.setWindowTitle(self.tr("VideoCaptioner Links"))
         self.stackedWidget.setCurrentWidget(interface, popOut=False)
 
     def initWindow(self):
@@ -102,7 +92,7 @@ class MainWindow(FluentWindow):
         self.resize(1050, 800)
         self.setMinimumWidth(700)
         self.setWindowIcon(QIcon(str(LOGO_PATH)))
-        self.setWindowTitle(self.tr("卡卡字幕助手 -- VideoCaptioner"))
+        self.setWindowTitle(self.tr("VideoCaptioner Links"))
 
         self.setMicaEffectEnabled(cfg.get(cfg.micaEnabled))
 
@@ -124,7 +114,7 @@ class MainWindow(FluentWindow):
         w = MessageBox(
             self.tr("GitHub信息"),
             self.tr(
-                "VideoCaptioner 由本人在课余时间独立开发完成，目前托管在GitHub上，欢迎Star和Fork。项目诚然还有很多地方需要完善，遇到软件的问题或者BUG欢迎提交Issue。\n\n https://github.com/WEIFENG2333/VideoCaptioner"
+                "VideoCaptioner Links 基于 Weifeng 的 VideoCaptioner 项目。打开 GitHub 仓库可下载新版或反馈问题。"
             ),
             self,
         )
@@ -137,47 +127,23 @@ class MainWindow(FluentWindow):
             donate_dialog = DonateDialog(self)
             donate_dialog.exec_()
 
-    def onNewVersion(self, version, update_required, update_info, download_url):
-        """新版本提示"""
-        if update_required:
-            title = "发现新版本, 需要更新"
-            content = f"发现新版本 {version}\n\n" f"更新内容：\n{update_info}"
-        else:
-            title = "发现新版本"
-            content = f"发现新版本 {version}\n\n{update_info}"
-
-        w = MessageBox(title, content, self)
-        w.yesButton.setText("立即更新")
-        w.cancelButton.setText("稍后再说")
-
-        if w.exec() or update_required:
-            QDesktopServices.openUrl(QUrl(download_url))
-
-        if update_required:
-            self.homeInterface.setEnabled(False)
-            self.batchProcessInterface.setEnabled(False)
-            InfoBar.error(
-                title="需要更新",
-                content=self.tr("当前版本部分功能已被禁用。请尽快更新。"),
-                isClosable=False,
-                position=InfoBarPosition.BOTTOM,
-                duration=-1,
-                parent=self,
-            )
-
-    def onAnnouncement(self, content):
-        """显示公告"""
-        w = MessageBox("公告", content, self)
-        w.yesButton.setText("我知道了")
-        w.cancelButton.hide()
-        w.exec()
-
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if hasattr(self, "splashScreen"):
             self.splashScreen.resize(self.size())
 
     def closeEvent(self, event):
+        link_page = self.homeInterface.link_subtitle_interface
+        worker = link_page.worker
+        if worker is not None:
+            event.ignore()
+            if not self._closing_link_task:
+                self._closing_link_task = True
+                link_page.finished.connect(self.close)
+                worker.requestInterruption()
+            link_page.status.setText(self.tr("正在停止链接任务"))
+            return
+
         # 关闭所有子界面
         # self.homeInterface.close()
         # self.batchProcessInterface.close()

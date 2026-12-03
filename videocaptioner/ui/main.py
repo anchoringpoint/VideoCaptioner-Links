@@ -8,7 +8,7 @@ import sys
 def main():
     import traceback
 
-    from PyQt5.QtCore import Qt, QTranslator
+    from PyQt5.QtCore import Qt, QTimer, QTranslator
     from PyQt5.QtWidgets import QApplication
 
     from videocaptioner.config import TRANSLATIONS_PATH
@@ -24,12 +24,13 @@ def main():
     from videocaptioner.ui.common.config import cfg
     from videocaptioner.ui.view.main_window import MainWindow
 
-    # Qt platform plugin path
-    lib_folder = "Lib" if platform.system() == "Windows" else "lib"
-    plugin_path = os.path.join(
-        sys.prefix, lib_folder, "site-packages", "PyQt5", "Qt5", "plugins"
-    )
-    os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = plugin_path
+    # PyInstaller sets the plugin path for a packaged app.
+    if not getattr(sys, "frozen", False):
+        lib_folder = "Lib" if platform.system() == "Windows" else "lib"
+        plugin_path = os.path.join(
+            sys.prefix, lib_folder, "site-packages", "PyQt5", "Qt5", "plugins"
+        )
+        os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = plugin_path
 
     # Logger + global exception hook
     logger = setup_logger("VideoCaptioner")
@@ -69,6 +70,8 @@ def main():
 
     w = MainWindow()
     w.show()
+    if os.environ.get("VIDEOCAPTIONER_DESKTOP_SMOKE") == "1":
+        QTimer.singleShot(0, app.quit)
     sys.exit(app.exec_())
 
 

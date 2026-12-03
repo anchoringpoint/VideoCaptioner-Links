@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   quality:
+    if: github.repository == 'WEIFENG2333/VideoCaptioner'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

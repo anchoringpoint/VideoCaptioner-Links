@@ -7,15 +7,21 @@ import argparse
 import json
 import os
 import platform
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 
-def _run(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess:
+def _run(
+    cmd: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess:
     print("+ " + " ".join(str(part) for part in cmd))
-    return subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env, check=True, text=True)
+    return subprocess.run(
+        cmd, cwd=str(cwd) if cwd else None, env=env, check=True, text=True, timeout=180
+    )
 
 
 def _find_executable(bundle: Path) -> Path:
@@ -44,10 +50,7 @@ def _find_bundled_tool(bundle: Path, name: str) -> Path:
     for candidate in candidates:
         if candidate.exists():
             return candidate
-    system_tool = shutil.which(name)
-    if system_tool:
-        return Path(system_tool)
-    raise FileNotFoundError(f"{name} not found in bundle or PATH")
+    raise FileNotFoundError(f"{name} not found in bundle")
 
 
 def _write_sample_srt(path: Path) -> None:
@@ -114,6 +117,7 @@ def main() -> int:
     exe = _find_executable(bundle)
     ffmpeg = _find_bundled_tool(bundle, "ffmpeg")
     ffprobe = _find_bundled_tool(bundle, "ffprobe")
+    deno = _find_bundled_tool(bundle, "deno")
 
     with tempfile.TemporaryDirectory(prefix="videocaptioner-smoke-") as tmp:
         tmp_path = Path(tmp)
@@ -121,6 +125,9 @@ def main() -> int:
         env["PATH"] = os.defpath
         env["VIDEOCAPTIONER_LLM_API_KEY"] = ""
         env["VIDEOCAPTIONER_TTS_API_KEY"] = ""
+        env["XDG_DATA_HOME"] = str(tmp_path / "data")
+        env["LOCALAPPDATA"] = str(tmp_path / "local-app-data")
+        _run([str(deno), "--version"], env=env)
 
         video = tmp_path / "sample.mp4"
         subtitle = tmp_path / "sample.srt"
@@ -166,6 +173,12 @@ def main() -> int:
             if seconds < 2.5:
                 raise RuntimeError(f"Output duration is unexpectedly short: {output} ({seconds:.2f}s)")
             print(f"Verified {output.name}: {output.stat().st_size} bytes, {seconds:.2f}s")
+
+        if platform.system() == "Windows":
+            portable = exe.parent.parent / "VideoCaptioner-Windows-x64.exe"
+            env["QT_QPA_PLATFORM"] = "offscreen"
+            env["VIDEOCAPTIONER_DESKTOP_SMOKE"] = "1"
+            _run([str(portable)], env=env, cwd=tmp_path)
 
     return 0
 

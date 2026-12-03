@@ -1,18 +1,31 @@
 <div align="center">
   <img src="./docs/images/logo.png" alt="VideoCaptioner Logo" width="100">
-  <h1>VideoCaptioner</h1>
-  <p>基于大语言模型的视频字幕处理工具 — 语音识别、字幕优化、翻译、视频合成一站式处理</p>
+  <h1>VideoCaptioner Links</h1>
+  <p>粘贴 B 站或 YouTube 链接，获取并复制字幕文本。</p>
 
-  [在线文档](https://weifeng2333.github.io/VideoCaptioner/) · [CLI 使用](#cli-命令行) · [GUI 桌面版](#gui-桌面版) · [Claude Code Skill](#claude-code-skill)
+  [下载 Windows 64 位版](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Windows-x64.exe) · [所有版本](https://github.com/anchoringpoint/VideoCaptioner-Links/releases)
 </div>
 
-## 安装
+## 下载即用
+
+1. 下载 **`VideoCaptioner-Windows-x64.exe`**，双击运行，等待程序解包内置组件。
+2. 在「链接字幕」粘贴 B 站或 YouTube 链接，点击「获取字幕」。
+3. 点击「复制字幕」。播放列表可以逐个查看，也可以「复制全部字幕」。
+
+程序自带 Python 运行时、FFmpeg、FFprobe 和 Deno。默认使用 B 接口（必剪）在线转录中英文音频，无需填写 API Key。需要完整视频时，点击「下载视频」。
+
+基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)，保留其 GPL-3.0 许可证。软件包包含 [FFmpeg 等第三方组件及来源说明](docs/third-party-notices.txt)。
+
+## 从源码运行
 
 ```bash
-pip install videocaptioner          # 安装 CLI + GUI 桌面版
+git clone https://github.com/anchoringpoint/VideoCaptioner-Links.git
+cd VideoCaptioner-Links
+uv sync
+uv run videocaptioner
 ```
 
-免费功能（必剪语音识别、必应/谷歌翻译）**无需任何配置，安装即用**。
+从源码运行时，需要在 PATH 或 `resource/bin` 中提供 FFmpeg 和 FFprobe，处理 YouTube 链接还需要 [Deno](https://docs.deno.com/runtime/getting_started/installation/)。
 
 ## CLI 命令行
 
@@ -64,31 +77,17 @@ videocaptioner config set llm.model gpt-4o-mini
 ## GUI 桌面版
 
 ```bash
-pip install videocaptioner
-videocaptioner-gui                  # 显式打开桌面版
-videocaptioner gui                  # 等价命令
-videocaptioner                      # 无参数时也会打开桌面版
+uv run videocaptioner-gui
 ```
 
-<details>
-<summary>其他安装方式：Windows 安装包 / macOS 一键脚本</summary>
+### 从链接获取字幕或下载视频
 
-**Windows**：从 [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) 下载安装包
+1. 在本项目桌面版打开「主页 → 链接字幕」，粘贴 B 站或 YouTube 链接，每行一个。默认展开播放列表和 B 站分 P。
+2. 点击「获取字幕」。程序会下载音轨并转录，默认使用 B 接口（必剪，支持中英文），也可在设置里更换转录引擎。
+3. 点击「复制字幕」复制所选视频的纯文本。处理多个视频时，用「复制全部字幕」按视频标题汇总复制。
 
-**macOS**：
-```bash
-curl -fsSL https://raw.githubusercontent.com/WEIFENG2333/VideoCaptioner/master/scripts/run.sh | bash
-```
+要下载完整视频，点击「下载视频」，完成后可直接打开工作目录下的 `链接下载` 文件夹。
 
-</details>
-
-
-<!-- <div align="center">
-  <img src="https://h1.appinn.me/file/1731487405884_main.png" alt="界面预览" width="90%" style="border-radius: 5px;">
-</div> -->
-
-![页面预览](https://h1.appinn.me/file/1731487410170_preview1.png)
-![页面预览](https://h1.appinn.me/file/1731487410832_preview2.png)
 
 ## LLM API 配置
 
@@ -131,16 +130,12 @@ cp skills/SKILL.md ~/.claude/skills/videocaptioner/SKILL.md
 ## 开发
 
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
-cd VideoCaptioner
-uv sync && uv run videocaptioner     # 运行 GUI
 uv run videocaptioner --help          # 运行 CLI
 uv run pyright                        # 类型检查
 uv run pytest tests/test_cli/ -q      # 运行测试
+uv run --with pyinstaller --with static-ffmpeg python scripts/build_desktop.py
 ```
 
 ## 许可证
 
 [GPL-3.0](LICENSE)
-
-[![Star History Chart](https://api.star-history.com/svg?repos=WEIFENG2333/VideoCaptioner&type=Date)](https://star-history.com/#WEIFENG2333/VideoCaptioner&Date)

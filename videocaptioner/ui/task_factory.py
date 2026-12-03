@@ -70,7 +70,20 @@ class TaskFactory:
             need_word_time_stamp = False
             output_path = str(Path(file_path).parent / f"{file_name}.srt")
 
-        config = TranscribeConfig(
+        task = TranscribeTask(
+            queued_at=datetime.datetime.now(),
+            file_path=file_path,
+            output_path=output_path,
+            transcribe_config=TaskFactory.get_transcribe_config(need_word_time_stamp),
+            need_next_task=need_next_task,
+        )
+        if task_id:
+            task.task_id = task_id
+        return task
+
+    @staticmethod
+    def get_transcribe_config(need_word_time_stamp: bool = False) -> TranscribeConfig:
+        return TranscribeConfig(
             transcribe_model=cfg.transcribe_model.value,
             transcribe_language=LANGUAGES[cfg.transcribe_language.value.value],
             need_word_time_stamp=need_word_time_stamp,
@@ -94,17 +107,6 @@ class TaskFactory:
             faster_whisper_one_word=cfg.faster_whisper_one_word.value,
             faster_whisper_prompt=cfg.faster_whisper_prompt.value,
         )
-
-        task = TranscribeTask(
-            queued_at=datetime.datetime.now(),
-            file_path=file_path,
-            output_path=output_path,
-            transcribe_config=config,
-            need_next_task=need_next_task,
-        )
-        if task_id:
-            task.task_id = task_id
-        return task
 
     @staticmethod
     def create_subtitle_task(

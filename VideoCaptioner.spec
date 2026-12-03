@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 block_cipher = None
 
@@ -24,10 +24,12 @@ datas = [
     _data(ROOT / "resource" / "translations", "resource/translations"),
     _data(ROOT / "videocaptioner" / "core" / "prompts", "videocaptioner/core/prompts"),
 ]
+datas += collect_data_files("yt_dlp_ejs")
 
 runtime_bin = RUNTIME_DIR / "resource" / "bin"
 if runtime_bin.exists():
     datas.append(_data(runtime_bin, "resource/bin"))
+datas.append(_data(RUNTIME_DIR / "resource" / "licenses", "resource/licenses"))
 
 hiddenimports = [
     "PyQt5",
@@ -58,6 +60,7 @@ hiddenimports = [
     "fontTools.ttLib",
 ]
 hiddenimports += collect_submodules("qfluentwidgets")
+hiddenimports += collect_submodules("yt_dlp_ejs")
 
 excludes = [
     "tkinter",
@@ -110,13 +113,24 @@ exe = EXE(
 coll = COLLECT(
     exe,
     a.binaries,
-    a.zipfiles,
     a.datas,
     strip=False,
     upx=True,
     upx_exclude=[],
     name="VideoCaptioner",
 )
+
+if sys.platform == "win32":
+    portable = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        name="VideoCaptioner-Windows-x64",
+        console=False,
+        upx=False,
+        icon=str(ROOT / "resource" / "assets" / "logo.png"),
+    )
 
 if sys.platform == "darwin":
     app = BUNDLE(

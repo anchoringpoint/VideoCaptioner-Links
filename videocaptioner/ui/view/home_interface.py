@@ -5,6 +5,7 @@ from qfluentwidgets import SegmentedWidget
 
 from videocaptioner.core.llm.context import generate_task_id
 from videocaptioner.ui.task_factory import TaskFactory
+from videocaptioner.ui.view.link_subtitle_interface import LinkSubtitleInterface
 from videocaptioner.ui.view.subtitle_interface import SubtitleInterface
 from videocaptioner.ui.view.task_creation_interface import TaskCreationInterface
 from videocaptioner.ui.view.transcription_interface import TranscriptionInterface
@@ -32,11 +33,15 @@ class HomeInterface(QWidget):
         self.vBoxLayout = QVBoxLayout(self)
 
         # 添加子界面
+        self.link_subtitle_interface = LinkSubtitleInterface(self)
         self.task_creation_interface = TaskCreationInterface(self)
         self.transcription_interface = TranscriptionInterface(self)
         self.subtitle_optimization_interface = SubtitleInterface(self)
         self.video_synthesis_interface = VideoSynthesisInterface(self)
 
+        self.addSubInterface(
+            self.link_subtitle_interface, "LinkSubtitleInterface", self.tr("链接字幕")
+        )
         self.addSubInterface(
             self.task_creation_interface, "TaskCreationInterface", self.tr("任务创建")
         )
@@ -59,8 +64,8 @@ class HomeInterface(QWidget):
         self.vBoxLayout.setContentsMargins(30, 10, 30, 30)
 
         self.stackedWidget.currentChanged.connect(self.onCurrentIndexChanged)
-        self.stackedWidget.setCurrentWidget(self.task_creation_interface)
-        self.pivot.setCurrentItem("TaskCreationInterface")
+        self.stackedWidget.setCurrentWidget(self.link_subtitle_interface)
+        self.pivot.setCurrentItem("LinkSubtitleInterface")
 
         self.task_creation_interface.finished.connect(self.switch_to_transcription)
         self.transcription_interface.finished.connect(
@@ -121,6 +126,7 @@ class HomeInterface(QWidget):
 
     def closeEvent(self, event):
         # 关闭事件，关闭所有子界面
+        self.link_subtitle_interface.close()
         self.task_creation_interface.close()
         self.transcription_interface.close()
         self.subtitle_optimization_interface.close()

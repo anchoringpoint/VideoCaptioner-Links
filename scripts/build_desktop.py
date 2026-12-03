@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import os
 import platform
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC_FILE = ROOT / "VideoCaptioner.spec"
@@ -19,6 +23,12 @@ BUILD_DIR = ROOT / "build"
 DIST_DIR = ROOT / "dist"
 ARTIFACT_DIR = ROOT / "artifacts"
 RUNTIME_DIR = BUILD_DIR / "desktop-runtime"
+DENO_VERSION = "2.9.6"
+DENO_PACKAGES = {
+    "windows-x64": ("win32-x64", "qRGnmVz/Ea6UWPht/S3xFRK17UZ/ls38DSVfgGB17fpASLxPkksqzWUI/BzL9YYoOknYzfc94mySGyInZu/JXw=="),
+    "macos-x64": ("darwin-x64", "tPi3CWPRdjW1MaWlvWjORE7Ass5SADdWdj1BF1Q1PEdzi+5u/mC5YhmZzniMiPr81PpaFeqjXaLAsfb8lFsZ0Q=="),
+    "macos-arm64": ("darwin-arm64", "V8uO1Aolrl/yvdMb5lOtgtigs8YuZBjrOrgviVMiYkQ0swymFfzkae1wZak4Xi24t7vf7d/eiMb/7ryjjVm+tg=="),
+}
 
 
 def _run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -56,8 +66,6 @@ def _version() -> str:
 
 def ensure_version_file(version: str) -> None:
     version_file = ROOT / "videocaptioner" / "_version.py"
-    if version_file.exists():
-        return
     version_file.write_text(f'__version__ = "{version}"\n', encoding="utf-8")
     print(f"Generated {version_file.relative_to(ROOT)} ({version})")
 
@@ -95,6 +103,45 @@ def prepare_ffmpeg() -> None:
             mode = dst.stat().st_mode
             dst.chmod(mode | stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         print(f"Bundled {dst.relative_to(ROOT)}")
+
+
+def prepare_deno() -> None:
+    package, integrity = DENO_PACKAGES[_platform_tag()]
+    filename = f"{package}-{DENO_VERSION}.tgz"
+    cache = BUILD_DIR / "deno" / filename
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    if not cache.exists():
+        url = f"https://registry.npmjs.org/@deno/{package}/-/{filename}"
+        with urlopen(url, timeout=60) as response:
+            cache.write_bytes(response.read())
+    digest = hashlib.sha512(cache.read_bytes()).digest()
+    if digest != base64.b64decode(integrity):
+        cache.unlink()
+        raise RuntimeError(f"Deno package failed integrity verification: {filename}")
+
+    deno_name = "deno.exe" if platform.system() == "Windows" else "deno"
+    destination = RUNTIME_DIR / "resource" / "bin" / deno_name
+    with tarfile.open(cache, "r:gz") as archive:
+        binary = archive.extractfile(f"package/{deno_name}")
+        if binary is None:
+            raise RuntimeError(f"Missing runtime in Deno package: {deno_name}")
+        with binary, destination.open("wb") as target:
+            shutil.copyfileobj(binary, target)
+    if platform.system() != "Windows":
+        destination.chmod(0o755)
+    _run([str(destination), "--version"])
+
+
+def prepare_notices() -> None:
+    notices = RUNTIME_DIR / "resource" / "licenses"
+    notices.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "LICENSE", notices / "VideoCaptioner-GPL-3.0.txt")
+    shutil.copy2(ROOT / "docs" / "Deno-MIT.txt", notices)
+    shutil.copy2(ROOT / "docs" / "third-party-notices.txt", notices)
+    ffmpeg_name = "ffmpeg.exe" if platform.system() == "Windows" else "ffmpeg"
+    ffmpeg = RUNTIME_DIR / "resource" / "bin" / ffmpeg_name
+    details = _run([str(ffmpeg), "-L"], capture_output=True, text=True)
+    (notices / "FFmpeg-build.txt").write_text(details.stdout + details.stderr, encoding="utf-8")
 
 
 def build_pyinstaller() -> None:
@@ -148,6 +195,9 @@ def verify_bundle() -> None:
         data_root / "resource" / "subtitle_style" / "ass-default.json",
         data_root / "resource" / "bin" / ("ffmpeg.exe" if platform.system() == "Windows" else "ffmpeg"),
         data_root / "resource" / "bin" / ("ffprobe.exe" if platform.system() == "Windows" else "ffprobe"),
+        data_root / "resource" / "bin" / ("deno.exe" if platform.system() == "Windows" else "deno"),
+        data_root / "yt_dlp_ejs" / "yt" / "solver" / "core.min.js",
+        data_root / "resource" / "licenses" / "VideoCaptioner-GPL-3.0.txt",
     ]
     missing = [str(path.relative_to(ROOT)) for path in required if not path.exists()]
     if missing:
@@ -158,6 +208,17 @@ def verify_bundle() -> None:
 def archive(version: str) -> None:
     bundle = DIST_DIR / "VideoCaptioner"
     tag = _platform_tag()
+    if tag == "windows-x64":
+        ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+        executable = ARTIFACT_DIR / "VideoCaptioner-Windows-x64.exe"
+        shutil.copy2(DIST_DIR / executable.name, executable)
+        with executable.open("rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        executable.with_suffix(".exe.sha256").write_text(
+            f"{digest}  {executable.name}\n", encoding="ascii"
+        )
+        print(f"Created {executable.relative_to(ROOT)}")
+        return
     _archive_dir(bundle, ARTIFACT_DIR / f"VideoCaptioner-{version}-{tag}.zip")
     app = DIST_DIR / "VideoCaptioner.app"
     if app.exists():
@@ -166,15 +227,18 @@ def archive(version: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", help="Version to embed in the packaged app")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist/artifacts first")
     parser.add_argument("--no-archive", action="store_true", help="Build and verify without creating zip archives")
     args = parser.parse_args()
 
-    version = _version()
+    version = args.version or _version()
     if args.clean:
         clean()
     ensure_version_file(version)
     prepare_ffmpeg()
+    prepare_deno()
+    prepare_notices()
     build_pyinstaller()
     verify_bundle()
     if not args.no_archive:
