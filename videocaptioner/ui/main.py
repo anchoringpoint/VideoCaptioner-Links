@@ -5,6 +5,26 @@ import platform
 import sys
 
 
+def _hide_pydub_console_windows():
+    if sys.platform != "win32":
+        return
+
+    import subprocess
+    from functools import partial
+
+    from pydub import audio_segment, utils
+
+    class AudioSubprocess:
+        Popen = staticmethod(partial(subprocess.Popen, creationflags=subprocess.CREATE_NO_WINDOW))
+
+        def __getattr__(self, name):
+            return getattr(subprocess, name)
+
+    # pydub launches FFmpeg through audio_segment.subprocess and FFprobe through utils.Popen.
+    audio_segment.subprocess = AudioSubprocess()
+    utils.Popen = audio_segment.subprocess.Popen
+
+
 def main():
     import traceback
 
@@ -23,6 +43,8 @@ def main():
 
     from videocaptioner.ui.common.config import cfg
     from videocaptioner.ui.view.main_window import MainWindow
+
+    _hide_pydub_console_windows()
 
     # PyInstaller sets the plugin path for a packaged app.
     if not getattr(sys, "frozen", False):

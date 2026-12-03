@@ -7,6 +7,7 @@ on:
       - "resource/**"
       - "scripts/build_desktop.py"
       - "scripts/smoke_desktop.py"
+      - "tests/test_thread/test_windows_audio_subprocess.py"
       - "docs/Deno-MIT.txt"
       - "docs/third-party-notices.txt"
       - "VideoCaptioner.spec"
@@ -46,6 +47,9 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --frozen
+
+      - name: Test Windows subprocess flags
+        run: uv run pytest tests/test_thread/test_windows_audio_subprocess.py -q
 
       - name: Build desktop bundle
         run: uv run --with pyinstaller --with static-ffmpeg python scripts/build_desktop.py --clean
