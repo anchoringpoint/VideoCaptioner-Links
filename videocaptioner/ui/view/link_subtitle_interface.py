@@ -15,7 +15,11 @@ from qfluentwidgets import (
 
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.task_factory import TaskFactory
-from videocaptioner.ui.thread.link_subtitle_thread import LinkSubtitleThread, parse_video_links
+from videocaptioner.ui.thread.link_subtitle_thread import (
+    LinkSubtitleThread,
+    LinkTranscript,
+    parse_video_links,
+)
 
 
 class LinkSubtitleInterface(QWidget):
@@ -24,7 +28,7 @@ class LinkSubtitleInterface(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.worker = None
-        self.transcripts: list[tuple[str, str]] = []
+        self.transcripts: list[LinkTranscript] = []
         self.download_count = 0
         self.output_dir = None
         self.error_count = 0
@@ -130,7 +134,8 @@ class LinkSubtitleInterface(QWidget):
             expand_list=self.expand_list.isChecked(),
         )
         self.worker.progress.connect(self._show_progress)
-        self.worker.item_ready.connect(self._on_item_ready)
+        self.worker.transcript_ready.connect(self._on_transcript_ready)
+        self.worker.video_ready.connect(self._on_video_ready)
         self.worker.item_failed.connect(self._on_item_failed)
         self.worker.finished.connect(self._on_finished)
         self.worker.start()
@@ -145,14 +150,14 @@ class LinkSubtitleInterface(QWidget):
         if percent >= 0:
             self.progress.setValue(percent)
 
-    def _on_item_ready(self, title: str, transcript: str, saved_path: str):
-        if saved_path:
-            self.download_count += 1
-            self.output_dir = Path(saved_path).parent
-            self.open_folder.setEnabled(True)
-            return
-        self.transcripts.append((title, transcript))
-        self.video_selector.addItem(f"{len(self.transcripts)}. {title}")
+    def _on_video_ready(self, saved_path: str):
+        self.download_count += 1
+        self.output_dir = Path(saved_path).parent
+        self.open_folder.setEnabled(True)
+
+    def _on_transcript_ready(self, transcript: LinkTranscript):
+        self.transcripts.append(transcript)
+        self.video_selector.addItem(f"{len(self.transcripts)}. {transcript.title}")
         self.copy_all.setEnabled(len(self.transcripts) > 1)
 
     def _on_item_failed(self, message: str):
@@ -179,19 +184,26 @@ class LinkSubtitleInterface(QWidget):
 
     def _show_transcript(self, index: int):
         has_result = 0 <= index < len(self.transcripts)
-        self.preview.setPlainText(self.transcripts[index][1] if has_result else "")
+        self.preview.setPlainText(self.transcripts[index].text if has_result else "")
         self.copy_current.setEnabled(has_result)
         self.copy_all.setEnabled(len(self.transcripts) > 1)
 
+    def _format_transcript(self, transcript: LinkTranscript) -> str:
+        blocks = [transcript.title]
+        if transcript.description:
+            blocks.append(f"{self.tr('简介')}\n{transcript.description}")
+        blocks.append(f"{self.tr('字幕')}\n{transcript.text}")
+        return "\n\n".join(blocks)
+
     def _copy_current(self):
-        text = self.preview.toPlainText()
-        if text:
-            QApplication.clipboard().setText(text)
+        index = self.video_selector.currentIndex()
+        if 0 <= index < len(self.transcripts):
+            QApplication.clipboard().setText(self._format_transcript(self.transcripts[index]))
             self.status.setText(self.tr("已复制字幕"))
 
     def _copy_all(self):
-        all_text = "\n\n".join(f"{title}\n{text}" for title, text in self.transcripts)
-        if all_text:
+        if self.transcripts:
+            all_text = "\n\n".join(self._format_transcript(item) for item in self.transcripts)
             QApplication.clipboard().setText(all_text)
             self.status.setText(self.tr("已复制全部字幕"))
 

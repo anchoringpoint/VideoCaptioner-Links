@@ -1,4 +1,5 @@
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -15,6 +16,13 @@ from videocaptioner.core.utils.logger import setup_logger
 from videocaptioner.core.utils.video_utils import video2audio
 
 logger = setup_logger("link_subtitle_thread")
+
+
+@dataclass(frozen=True)
+class LinkTranscript:
+    title: str
+    description: str
+    text: str
 
 
 def parse_video_links(text: str) -> list[str]:
@@ -72,7 +80,8 @@ class DownloadLogger:
 
 class LinkSubtitleThread(QThread):
     progress = pyqtSignal(int, str)
-    item_ready = pyqtSignal(str, str, str)  # title, transcript, saved video path
+    transcript_ready = pyqtSignal(LinkTranscript)
+    video_ready = pyqtSignal(str)
     item_failed = pyqtSignal(str)
 
     def __init__(
@@ -171,13 +180,17 @@ class LinkSubtitleThread(QThread):
                 raise FileNotFoundError("下载完成后未找到媒体文件")
             self.seen_paths.add(path)
             if self.subtitles:
+                description = info.get("description")
+                description = description.strip() if isinstance(description, str) else ""
+                if description == "-":
+                    description = ""
                 try:
-                    transcript = self._get_transcript(path, title)
+                    text = self._get_transcript(path, title)
                 finally:
                     path.unlink(missing_ok=True)
-                self.item_ready.emit(title, transcript, "")
+                self.transcript_ready.emit(LinkTranscript(title, description, text))
             else:
-                self.item_ready.emit(title, "", str(path))
+                self.video_ready.emit(str(path))
         except DownloadCancelled:
             raise
         except Exception as exc:

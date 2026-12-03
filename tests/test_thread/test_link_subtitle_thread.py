@@ -1,12 +1,15 @@
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from PyQt5.QtWidgets import QApplication
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor.common import InfoExtractor
 
 from videocaptioner.core.asr.asr_data import ASRData, ASRDataSeg
 from videocaptioner.core.entities import TranscribeConfig, TranscribeModelEnum
 from videocaptioner.ui.thread import link_subtitle_thread as link_thread
+from videocaptioner.ui.view.link_subtitle_interface import LinkSubtitleInterface
 
 
 def test_parse_video_links_preserves_order_and_removes_repeats():
@@ -35,9 +38,18 @@ def test_playlist_processes_later_items_after_a_download_error(tmp_path, monkeyp
                     {
                         "id": str(index),
                         "title": "Same title",
+                        "description": description,
                         "url": path.as_uri(),
                     }
-                    for index, path in enumerate([source, tmp_path / "missing.mp4", source], 1)
+                    for index, (path, description) in enumerate(
+                        [
+                            (source, "  Intro\nMore details\n"),
+                            (tmp_path / "missing.mp4", None),
+                            (source, None),
+                            (source, " - "),
+                        ],
+                        1,
+                    )
                 ],
                 self._match_id(url),
             )
@@ -81,18 +93,47 @@ def test_playlist_processes_later_items_after_a_download_error(tmp_path, monkeyp
     )
     results = []
     errors = []
-    worker.item_ready.connect(lambda *args: results.append(args))
+    worker.transcript_ready.connect(results.append)
+    worker.video_ready.connect(results.append)
     worker.item_failed.connect(errors.append)
     worker.run()
 
     assert len(errors) == 1
-    assert len(results) == 2
+    assert len(results) == 3
     if subtitles:
-        assert results == [("Same title", "Subtitle text", "")] * 2
-        assert len(audio_paths) == 2
+        assert results == [
+            link_thread.LinkTranscript("Same title", "Intro\nMore details", "Subtitle text"),
+            link_thread.LinkTranscript("Same title", "", "Subtitle text"),
+            link_thread.LinkTranscript("Same title", "", "Subtitle text"),
+        ]
+        assert len(audio_paths) == 3
         assert all(not path.exists() for path in audio_paths)
         assert not output.exists()
     else:
-        paths = {Path(path) for _, _, path in results}
-        assert len(paths) == 2
+        paths = {Path(path) for path in results}
+        assert len(paths) == 3
         assert all(path.read_bytes() == b"media payload" for path in paths)
+
+
+def test_copy_subtitles_with_available_metadata(qapp, monkeypatch):
+    clipboard = Mock()
+    monkeypatch.setattr(QApplication, "clipboard", lambda: clipboard)
+    page = LinkSubtitleInterface()
+    page._on_transcript_ready(
+        link_thread.LinkTranscript("视频一", "简介第一行\n简介第二行", "字幕第一行\n字幕第二行")
+    )
+    page._on_transcript_ready(link_thread.LinkTranscript("视频二", "", "其他字幕"))
+
+    first = "视频一\n\n简介\n简介第一行\n简介第二行\n\n字幕\n字幕第一行\n字幕第二行"
+    second = "视频二\n\n字幕\n其他字幕"
+    page.copy_current.click()
+    page.video_selector.setCurrentIndex(1)
+    page.copy_current.click()
+    page.copy_all.click()
+
+    assert [call.args[0] for call in clipboard.setText.call_args_list] == [
+        first,
+        second,
+        f"{first}\n\n{second}",
+    ]
+    page.close()
