@@ -1,21 +1,33 @@
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, parse_qs, urlsplit
 
+import requests
 import yt_dlp
 from PyQt5.QtCore import QThread, pyqtSignal
 from yt_dlp.postprocessor import PostProcessor
-from yt_dlp.utils import DownloadCancelled
+from yt_dlp.utils import DownloadCancelled, format_bytes, remove_terminal_sequences
 
 from videocaptioner.config import APPDATA_PATH
 from videocaptioner.core.asr import transcribe
-from videocaptioner.core.entities import TranscribeConfig
+from videocaptioner.core.entities import TranscribeConfig, TranscribeModelEnum
 from videocaptioner.core.utils.logger import setup_logger
 from videocaptioner.core.utils.video_utils import video2audio
 
 logger = setup_logger("link_subtitle_thread")
+
+ASR_PROGRESS = {
+    "initializing": "正在初始化转录",
+    "converting_audio": "正在转换音频",
+    "uploading": "正在上传音频",
+    "creating_task": "正在提交转录任务",
+    "transcribing": "正在识别语音",
+    "processing": "正在处理转录结果",
+    "completed": "正在整理字幕",
+}
 
 
 @dataclass(frozen=True)
@@ -23,6 +35,29 @@ class LinkTranscript:
     title: str
     description: str
     text: str
+
+
+def _watch_later_video(parsed: SplitResult) -> str | None:
+    if parsed.hostname not in ("www.bilibili.com", "bilibili.com") or parsed.path.rstrip("/") not in (
+        "/list/watchlater", "/medialist/play/watchlater", "/watchlater", "/watchlater/list"
+    ):
+        return None
+    params = parse_qs(parsed.query)
+    bvid = params.get("bvid", [""])[0]
+    aid = (params.get("oid") or params.get("aid") or [""])[0].removeprefix("av")
+    legacy = re.match(r"^/?(BV[0-9A-Za-z]+|av[0-9]+)(?:/p([1-9]\d*))?/?(?:\?|$)", parsed.fragment)
+    if re.fullmatch(r"BV[0-9A-Za-z]+", bvid):
+        video_id = bvid
+    elif re.fullmatch(r"[1-9]\d*", aid, flags=re.ASCII):
+        video_id = f"av{aid}"
+    elif legacy:
+        video_id = legacy[1]
+    else:
+        return None
+
+    part = (params.get("p") or [legacy[2] if legacy else None])[0]
+    suffix = f"?p={part}" if part and part != "1" and re.fullmatch(r"[1-9]\d*", part, flags=re.ASCII) else ""
+    return f"https://www.bilibili.com/video/{video_id}/{suffix}"
 
 
 def parse_video_links(text: str) -> list[str]:
@@ -47,7 +82,7 @@ def parse_video_links(text: str) -> list[str]:
             valid = False
         if not valid:
             raise ValueError(f"第 {line_number} 行请输入有效的 B 站或 YouTube 链接。")
-        urls.append(url)
+        urls.append(_watch_later_video(parsed) or url)
     return list(dict.fromkeys(urls))
 
 
@@ -75,7 +110,8 @@ class DownloadLogger:
 
     def error(self, message):
         logger.error(message)
-        self.on_error(message)
+        detail = remove_terminal_sequences(message).removeprefix("ERROR: ").strip()
+        self.on_error(f"解析或下载失败：{detail}")
 
 
 class LinkSubtitleThread(QThread):
@@ -116,7 +152,7 @@ class LinkSubtitleThread(QThread):
             logger.info("链接任务已停止")
         except Exception as exc:
             logger.exception("链接任务失败")
-            self._report_error(str(exc))
+            self._report_error(str(exc) or type(exc).__name__)
 
     def _download(self, target_dir: Path):
         options = {
@@ -135,6 +171,7 @@ class LinkSubtitleThread(QThread):
             "socket_timeout": 20,
             "logger": DownloadLogger(self._report_error),
             "progress_hooks": [self._on_download_progress],
+            "postprocessor_hooks": [self._on_postprocess_progress],
         }
         cookiefile = APPDATA_PATH / "cookies.txt"
         if cookiefile.is_file():
@@ -149,7 +186,15 @@ class LinkSubtitleThread(QThread):
                 self.progress.emit(-1, f"正在解析链接 {index}/{len(self.urls)}")
                 download_count = len(self.seen_paths)
                 error_count = self.errors
-                result = downloader.extract_info(url)
+                try:
+                    result = downloader.extract_info(url)
+                except DownloadCancelled:
+                    raise
+                except Exception as exc:
+                    logger.exception("无法解析或下载链接 %s", url)
+                    if self.errors == error_count:
+                        self._report_error(f"解析或下载失败 · 第 {index} 个链接：{exc}")
+                    continue
                 if (
                     len(self.seen_paths) == download_count
                     and self.errors == error_count
@@ -163,11 +208,33 @@ class LinkSubtitleThread(QThread):
             return
         info = status.get("info_dict", {})
         size = status.get("total_bytes") or status.get("total_bytes_estimate")
-        percent = min(100, int(100 * status.get("downloaded_bytes", 0) / size)) if size else -1
-        progress = (percent, f"正在下载 · {info.get('title') or info.get('id') or ''}")
+        received = status.get("downloaded_bytes") or 0
+        percent = min(100, int(100 * received / size)) if size else -1
+        detail = f"{percent}%" if percent >= 0 else format_bytes(received)
+        media = "音频" if self.subtitles or info.get("vcodec") == "none" else "视频"
+        progress = (percent, f"正在下载{media} {detail} · {self._item_label(info)}")
         if progress != self.last_progress:
             self.last_progress = progress
             self.progress.emit(*progress)
+
+    def _on_postprocess_progress(self, status):
+        self._check_interruption()
+        if status.get("status") != "started":
+            return
+        phase = {"Merger": "正在合并音视频", "MoveFiles": "正在保存媒体文件"}.get(
+            status.get("postprocessor")
+        )
+        if phase:
+            self.progress.emit(-1, f"{phase} · {self._item_label(status['info_dict'])}")
+
+    @staticmethod
+    def _item_label(info):
+        title = info.get("title") or info.get("id") or "视频"
+        index = info.get("playlist_index")
+        total = info.get("playlist_count") or info.get("n_entries")
+        if index:
+            return f"第 {index}/{total} 项 · {title}" if total else f"第 {index} 项 · {title}"
+        return title
 
     def _on_media_downloaded(self, info):
         self._check_interruption()
@@ -185,7 +252,7 @@ class LinkSubtitleThread(QThread):
                 if description == "-":
                     description = ""
                 try:
-                    text = self._get_transcript(path, title)
+                    text = self._get_transcript(path, self._item_label(info))
                 finally:
                     path.unlink(missing_ok=True)
                 self.transcript_ready.emit(LinkTranscript(title, description, text))
@@ -205,13 +272,34 @@ class LinkSubtitleThread(QThread):
                 raise RuntimeError("音频转换失败")
             self._check_interruption()
 
+            config = self.transcribe_config
+            assert config is not None
+
             def on_progress(percent, message):
                 self._check_interruption()
-                self.progress.emit(percent, f"{title} · {message}")
+                section, separator, phase = message.partition(": ")
+                phase = phase if separator else section
+                label = ASR_PROGRESS.get(phase, phase)
+                if separator:
+                    label = f"音频段 {section} · {label}"
+                if config.transcribe_model == TranscribeModelEnum.BIJIAN:
+                    percent = -1
+                self.progress.emit(percent, f"{label} · {title}")
 
             self.progress.emit(-1, f"正在转录 · {title}")
-            assert self.transcribe_config is not None
-            asr_data = transcribe(str(audio_path), self.transcribe_config, callback=on_progress)
+            try:
+                asr_data = transcribe(str(audio_path), config, callback=on_progress)
+            except DownloadCancelled:
+                raise
+            except requests.exceptions.Timeout as exc:
+                raise RuntimeError("转录网络请求超时，请检查网络后重试。") from exc
+            except requests.exceptions.ConnectionError as exc:
+                raise RuntimeError("无法连接转录服务，请检查网络后重试。") from exc
+            except requests.exceptions.HTTPError as exc:
+                status = exc.response.status_code if exc.response is not None else "未知"
+                raise RuntimeError(f"转录服务请求失败（HTTP {status}）。") from exc
+            except Exception as exc:
+                raise RuntimeError(f"语音转录失败：{str(exc) or type(exc).__name__}") from exc
         self._check_interruption()
         transcript = asr_data.to_txt().strip()
         if not transcript:

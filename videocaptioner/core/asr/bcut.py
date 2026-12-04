@@ -15,6 +15,18 @@ API_REQ_UPLOAD = API_BASE_URL + "/resource/create"
 API_COMMIT_UPLOAD = API_BASE_URL + "/resource/create/complete"
 API_CREATE_TASK = API_BASE_URL + "/task"
 API_QUERY_RESULT = API_BASE_URL + "/task/result"
+REQUEST_TIMEOUT = (10, 45)
+RESULT_TIMEOUT = 500
+
+
+def _response_data(response: requests.Response) -> dict:
+    response.raise_for_status()
+    payload = response.json()
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict) or payload.get("code") not in (None, 0, "0"):
+        message = payload.get("message") if isinstance(payload, dict) else None
+        raise RuntimeError(f"必剪服务返回错误：{message or '没有返回有效结果，请稍后重试。'}")
+    return data
 
 
 class BcutASR(BaseASR):
@@ -65,10 +77,10 @@ class BcutASR(BaseASR):
             }
         )
 
-        resp = requests.post(API_REQ_UPLOAD, data=payload, headers=self.headers)
-        resp.raise_for_status()
-        resp = resp.json()
-        resp_data = resp["data"]
+        resp = requests.post(
+            API_REQ_UPLOAD, data=payload, headers=self.headers, timeout=REQUEST_TIMEOUT
+        )
+        resp_data = _response_data(resp)
 
         self.__in_boss_key = resp_data["in_boss_key"]
         self.__resource_id = resp_data["resource_id"]
@@ -97,6 +109,7 @@ class BcutASR(BaseASR):
                 self.__upload_urls[clip],
                 data=self.file_binary[start_range:end_range],
                 headers=self.headers,
+                timeout=REQUEST_TIMEOUT,
             )
             resp.raise_for_status()
             etag = resp.headers.get("Etag")
@@ -114,10 +127,10 @@ class BcutASR(BaseASR):
                 "model_id": "8",
             }
         )
-        resp = requests.post(API_COMMIT_UPLOAD, data=data, headers=self.headers)
-        resp.raise_for_status()
-        resp = resp.json()
-        self.__download_url = resp["data"]["download_url"]
+        resp = requests.post(
+            API_COMMIT_UPLOAD, data=data, headers=self.headers, timeout=REQUEST_TIMEOUT
+        )
+        self.__download_url = _response_data(resp)["download_url"]
 
     def create_task(self) -> str:
         """Create ASR task."""
@@ -125,10 +138,9 @@ class BcutASR(BaseASR):
             API_CREATE_TASK,
             json={"resource": self.__download_url, "model_id": "8"},
             headers=self.headers,
+            timeout=REQUEST_TIMEOUT,
         )
-        resp.raise_for_status()
-        resp = resp.json()
-        self.task_id = resp["data"]["task_id"]
+        self.task_id = _response_data(resp)["task_id"]
         return self.task_id or ""
 
     def result(self, task_id: Optional[str] = None):
@@ -137,10 +149,9 @@ class BcutASR(BaseASR):
             API_QUERY_RESULT,
             params={"model_id": 7, "task_id": task_id or self.task_id},
             headers=self.headers,
+            timeout=REQUEST_TIMEOUT,
         )
-        resp.raise_for_status()
-        resp = resp.json()
-        return resp["data"]
+        return _response_data(resp)
 
     def _run(
         self, callback: Optional[Callable[[int, str], None]] = None, **kwargs: Any
@@ -164,18 +175,15 @@ class BcutASR(BaseASR):
         callback(*ASRStatus.TRANSCRIBING.callback_tuple())
 
         # Poll task status until complete
-        task_resp = None
-        for _ in range(500):
+        deadline = time.monotonic() + RESULT_TIMEOUT
+        while time.monotonic() < deadline:
             task_resp = self.result()
             if task_resp["state"] == 4:
-                break
+                callback(*ASRStatus.COMPLETED.callback_tuple())
+                return json.loads(task_resp["result"])
             time.sleep(1)
 
-        if task_resp is None or task_resp["state"] != 4:
-            raise RuntimeError("ASR task failed or timeout")
-
-        callback(*ASRStatus.COMPLETED.callback_tuple())
-        return json.loads(task_resp["result"])
+        raise RuntimeError("必剪服务等待超时，请稍后重试。")
 
     def _make_segments(self, resp_data: dict) -> List[ASRDataSeg]:
         if self.need_word_time_stamp:
