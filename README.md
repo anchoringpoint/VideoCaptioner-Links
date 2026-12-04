@@ -18,7 +18,7 @@
 
 ## Chrome 和 Edge 扩展
 
-[下载 Chrome 和 Edge 扩展 v0.5.4](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.4)
+[下载 Chrome 和 Edge 扩展 v0.5.5](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.5)
 
 在 B 站或 YouTube 播放页，可以一键复制视频标题、简介和字幕，并在末尾附上「用简体中文回答」。B 站「稍后再看」从新到旧检查，确认没有站内字幕才转录。播放页主动点击时优先处理当前视频。[浏览器扩展安装和用法](browser-extension/README.md)
 

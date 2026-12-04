@@ -3,6 +3,7 @@ const automatic = document.getElementById("automatic");
 const backgroundMode = document.getElementById("background-mode");
 const cacheSummary = document.getElementById("cache-summary");
 const clearCache = document.getElementById("clear-cache");
+const reloadExtension = document.getElementById("reload-extension");
 const status = document.getElementById("status");
 
 try {
@@ -69,4 +70,5 @@ async function updateCache(clear = false) {
 clearCache.addEventListener("click", () => {
   if (confirm("删除所有「稍后再看」列表外的缓存字幕（含 YouTube）？")) void updateCache(true);
 });
+reloadExtension.addEventListener("click", () => chrome.runtime.reload());
 void updateCache();
