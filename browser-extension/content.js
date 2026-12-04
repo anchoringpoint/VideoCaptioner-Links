@@ -86,7 +86,7 @@
       offerTranscription = false;
       copy.disabled = false;
       copy.textContent = LABEL;
-      copyLink.hidden = true;
+      copyLink.hidden = !video?.watchLater;
       cancel.hidden = true;
       jobPhase = undefined;
       recordedText = undefined;
@@ -105,7 +105,10 @@
       if (anchor) playerResize.observe(anchor);
       playerAnchor = anchor;
     }
-    if (video) placeControls(anchor);
+    if (video) {
+      if (video.watchLater) copyLink.hidden = false;
+      placeControls(anchor);
+    }
     else root.remove();
   }
 
@@ -215,7 +218,7 @@
     const description = typeof video.description === "string" ? video.description.trim() : "";
     const sections = title ? [title] : [];
     if (description && description !== "-") sections.push(`简介\n${description}`);
-    sections.push(`字幕\n${video.transcript}`);
+    sections.push(`字幕\n${video.transcript}`, "用简体中文回答");
     return sections.join("\n\n");
   }
 
@@ -262,19 +265,20 @@
     jobPhase = message.phase;
     if (jobPhase === "ready") rememberSubtitle(message);
     const foreground = ["resolving", "downloading", "processing"].includes(jobPhase);
-    copy.disabled = foreground || jobPhase === "checking" || jobPhase === "queued";
+    copy.disabled = foreground || ["checking", "priority", "queued"].includes(jobPhase);
     copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
-    cancel.hidden = !foreground;
-    copyLink.hidden = !["error", "canceled"].includes(jobPhase);
+    cancel.hidden = !foreground && jobPhase !== "priority";
+    copyLink.hidden = !currentVideo()?.watchLater && !offerTranscription && !["error", "canceled"].includes(jobPhase);
     resultWarning = [
       message.failed ? `${message.failed} 段转录失败。` : "",
       message.incomplete ? `${message.incomplete} 段识别出现重复，可能漏句。` : "",
     ].filter(Boolean).join(" ");
     const text = {
       checking: "",
-      resolving: "正在查找可下载的音轨…",
-      downloading: "正在后台下载音轨…",
-      queued: message.running ? "正在后台提前转录，完成后可复制全文。" : "已加入后台转录队列。",
+      priority: "已优先安排，等待转录开始…",
+      resolving: "优先处理当前视频，正在查找音轨…",
+      downloading: "优先转录 · 正在下载音轨…",
+      queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
       ready: resultWarning ? `${resultWarning} 已识别的字幕仍可复制。`
         : message.storageWarning || "字幕已就绪，可点击复制。",
       canceled: "已取消本地转录。",
@@ -285,7 +289,7 @@
       retrying: "检测到重复，正在用短段重识别…",
       recovering: "识别超时，正在重试这一段…",
     }[message.step];
-    const nextStatus = step || text;
+    const nextStatus = step && foreground ? `优先转录 · ${step}` : step || text;
     if (status.textContent !== nextStatus) status.textContent = nextStatus;
     updateProgress(message);
   }
@@ -322,6 +326,8 @@
       } else if (result?.queued) {
         showJob({phase: "queued", running: result.queued === "running"});
         void loadLocalSubtitle(video);
+      } else if (result?.priority) {
+        if (["checking", "resolving"].includes(jobPhase)) showJob({phase: "priority"});
       } else showJob({phase: "error", message: result?.error ?? "无法获取字幕，请重试。"});
     }
   }
@@ -351,7 +357,7 @@
     activeRequest = request;
     copy.disabled = true;
     copy.textContent = "正在读取字幕…";
-    copyLink.hidden = true;
+    copyLink.hidden = !video.watchLater;
     status.textContent = "";
     try {
       const result = await readYouTube(video, request.signal);

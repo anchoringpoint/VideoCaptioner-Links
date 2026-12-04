@@ -152,6 +152,7 @@
   function describe(task) {
     const state = task.progress;
     if (task.status === "running") {
+      if (state?.step === "paused") return "已暂停，让位给手动转录，将继续处理";
       if (state?.phase === "downloading") {
         return state.total ? `正在下载音轨 · ${Math.floor(state.received * 100 / state.total)}%` : "正在下载音轨";
       }

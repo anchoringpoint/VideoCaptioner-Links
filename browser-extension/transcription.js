@@ -20,8 +20,15 @@
 
   const jobPage = (type, data = {}) => chrome.runtime.sendMessage({target: "vcl-offscreen", type, ...data});
 
-  async function jobStatus() {
-    return await hasJobPage() ? jobPage("status") : null;
+  async function jobStatus(type = "status") {
+    await closing;
+    if (!await hasJobPage()) return null;
+    try {
+      return await jobPage(type);
+    } catch (error) {
+      if (await hasJobPage()) throw error;
+      return null;
+    }
   }
 
   async function showState(tabId, url, state) {
@@ -56,7 +63,7 @@
     if (starting || closing) return closing;
     closing = (async () => {
       if (await hasJobPage()) {
-        if (await jobPage("status")) return;
+        if (await jobPage("status") || await jobPage("paused")) return;
         await chrome.offscreen.closeDocument();
       }
       await audioReferer();
@@ -162,12 +169,19 @@
   async function cancel(tabId, url, navigating = false) {
     const matches = otherUrl => navigating ? otherUrl !== url : otherUrl === url;
     if (starting?.tabId === tabId && matches(starting.url)) starting.canceled = true;
-    const job = await jobStatus();
-    if (job?.tabId === tabId && matches(job.url)) {
-      await jobPage("cancel", {id: job.id});
-      if (!starting) await closeIdle();
-      void runQueue().catch(() => {});
-    }
+    const changed = await serialQueue(async () => {
+      const waiting = await readPriorities();
+      const remaining = waiting.filter(request => request.tabId !== tabId || !matches(request.video.url));
+      if (remaining.length !== waiting.length) await savePriorities(remaining);
+      const job = await jobStatus();
+      if (job?.tabId === tabId && matches(job.url)) {
+        await jobPage("cancel", {id: job.id});
+        if (!starting) await closeIdle();
+        return true;
+      }
+      return remaining.length !== waiting.length;
+    });
+    if (changed) void runQueue().catch(() => {});
     if (!navigating) await showState(tabId, url, {phase: "canceled"});
     else await chrome.action.setBadgeText({tabId, text: ""}).catch(() => {});
     return true;
@@ -175,6 +189,8 @@
 
   const readQueue = async () => (await chrome.storage.local.get("watchLaterQueue")).watchLaterQueue ?? [];
   const saveQueue = queue => chrome.storage.local.set({watchLaterQueue: queue});
+  const readPriorities = async () => (await chrome.storage.session.get("prioritySubtitles")).prioritySubtitles ?? [];
+  const savePriorities = requests => chrome.storage.session.set({prioritySubtitles: requests});
   const pending = task => task.status === "queued" || task.status === "running";
 
   function serialQueue(operation) {
@@ -236,49 +252,90 @@
     return ["ready", "error"].includes(job?.state?.phase);
   }
 
+  function isSameVideo(job, request) {
+    return job.url === request.video.url || request.part?.cacheKeys.includes(job.url);
+  }
+
+  async function runPriority(requests, paused) {
+    while (requests.length) {
+      const {tabId, video, part} = requests[0];
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      let running = false;
+      if (videoUrl(tab?.url) === video.url) {
+        const {saved} = await subtitleStatus(video);
+        if (saved) {
+          await showState(tabId, video.url, {phase: "ready", ...saved});
+        } else if (paused && isSameVideo(paused, requests[0])) {
+          running = await jobPage("resume", {id: paused.id});
+          if (running) await showState(tabId, video.url, {phase: "queued", running: true});
+        } else {
+          const result = await start(tabId, video, undefined, part);
+          if (result.busy) return true;
+          if (result.error) await showState(tabId, video.url, {phase: "error", message: result.error});
+          running = result.ok;
+        }
+      }
+      requests.shift();
+      await savePriorities(requests);
+      if (running) return true;
+    }
+    return false;
+  }
+
   function runQueue() {
     return serialQueue(async () => {
       const settings = await chrome.storage.local.get(["watchLaterQueue", "watchLaterAuto", "watchLaterSync"]);
       const queue = settings.watchLaterQueue ?? [];
-      const active = await jobStatus();
-      if (terminal(active)) await finish(active, queue);
+      let active = await jobStatus();
+      if (terminal(active)) {
+        await finish(active, queue);
+        active = null;
+      }
+      const requests = await readPriorities();
+      if (starting || active) {
+        if (active?.queued && requests.length && !isSameVideo(active, requests[0])) {
+          await jobPage("pause", {id: active.id});
+        }
+        return;
+      }
+      const paused = await jobStatus("paused");
+      if (requests.length && await runPriority(requests, paused)) return;
+      if (paused) {
+        if (queue.some(item => item.id === paused.id && item.status === "running")) {
+          if (await jobPage("resume", {id: paused.id})) return;
+        } else await jobPage("cancel", {id: paused.id});
+      }
       const auto = settings.watchLaterAuto !== false && settings.watchLaterSync?.ok;
       const now = Date.now();
-      const jobs = queue.filter(task => task.automatic
+      const item = queue.find(task => task.automatic
         ? auto && (pending(task) || (task.status === "error" && task.retryAt <= now))
         : pending(task));
-      if (!jobs.length) {
+      if (!item) {
         await chrome.alarms.clear(queueAlarm);
         void closeIdle();
         return;
       }
       await ensureQueueAlarm();
-      if (starting || (active && !terminal(active))) return;
-      for (const item of jobs) {
-        updateTask(item, "running");
-        await saveQueue(queue);
-        const result = await start(undefined, vclVideoPage(item.url), item);
-        if (result.ok) return;
-        if (result.busy) {
-          updateTask(item, "queued");
-          await saveQueue(queue);
-          return;
-        }
-        updateTask(item, result.ready ? "ready" : "error", result.error ?? "");
-        if (result.ready) item.source = result.source;
-        await saveQueue(queue);
-      }
-      await chrome.alarms.clear(queueAlarm);
+      updateTask(item, "running");
+      await saveQueue(queue);
+      const result = await start(undefined, vclVideoPage(item.url), item);
+      if (result.ok) return;
+      updateTask(item, result.busy ? "queued" : result.ready ? "ready" : "error", result.error);
+      if (result.ready) item.source = result.source;
+      await saveQueue(queue);
+      if (!result.busy) void runQueue().catch(() => {});
     });
   }
 
   async function queueSnapshot() {
     const queue = await readQueue();
     const active = queue.some(pending) ? await jobStatus() : null;
+    const paused = queue.some(pending) ? await jobStatus("paused") : null;
     const {watchLaterAuto, watchLaterSync} = await chrome.storage.local.get(["watchLaterAuto", "watchLaterSync"]);
     return {
       queue: queue.map(item => item.id === active?.id && !terminal(active)
-        ? {...item, progress: active.state} : item),
+        ? {...item, progress: active.state}
+        : item.id === paused?.id ? {...item, progress: {...paused.state, step: "paused"}} : item),
       automatic: watchLaterAuto !== false, sync: watchLaterSync,
     };
   }
@@ -315,11 +372,18 @@
       status = await subtitleStatus(video);
       if (status.saved) return status;
     }
-    if (status.queued) return status;
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
-    if (videoUrl(tab?.url) !== video.url) return {canceled: true};
-    const result = await start(tabId, video, undefined, part);
-    if (result.busy) return {error: "另一项后台转录正在处理，请稍后重试。"};
+    const result = await serialQueue(async () => {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (videoUrl(tab?.url) !== video.url) return {canceled: true};
+      const active = await jobStatus();
+      if (active?.queued && isSameVideo(active, {video, part})) return {queued: "running"};
+      const requests = (await readPriorities()).filter(request => request.tabId !== tabId);
+      requests.push({tabId, video, part});
+      await ensureQueueAlarm();
+      await savePriorities(requests);
+      return {priority: true};
+    });
+    if (result.priority) void runQueue().catch(() => {});
     return result;
   }
 
@@ -360,7 +424,9 @@
             } else {
               updateTask(task, "canceled");
               await saveQueue(queue);
-              if (active?.id === task.id) await jobPage("cancel", {id: task.id});
+              if (active?.id === task.id || (await jobStatus("paused"))?.id === task.id) {
+                await jobPage("cancel", {id: task.id});
+              }
             }
           }
         }
@@ -409,6 +475,8 @@
             if (terminal(active)) await finish(active, watchLaterQueue);
             else await jobPage("cancel", {id: active.id});
           }
+          const paused = await jobStatus("paused");
+          if (paused && !members.has(paused.url)) await jobPage("cancel", {id: paused.id});
         }
         const automatic = watchLaterAuto !== false;
         if (automatic) {
@@ -441,6 +509,8 @@
           }
         }
         const now = Date.now();
+        const order = new Map(items.flatMap((item, index) => item.urls.map(url => [url, index])));
+        queue.sort((left, right) => (order.get(left.url) ?? Infinity) - (order.get(right.url) ?? Infinity));
         const stored = {
           watchLaterMemberUrls: [...members], watchLaterSync: {ok: true, at: now},
         };
@@ -509,6 +579,10 @@
   }
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type === "vcl-offscreen-paused" && sender.url === offscreenPage) {
+      runQueue().then(() => reply(true), () => reply(false));
+      return true;
+    }
     if (message?.type === "vcl-offscreen-state" && sender.url === offscreenPage) {
       const {tabId, url, state} = message;
       const result = terminal(message) ? runQueue() : showState(tabId, url, state);

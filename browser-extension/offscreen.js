@@ -3,6 +3,7 @@ const SAMPLE_RATE = 16_000;
 const SEGMENT_SAMPLES = 71 * SAMPLE_RATE;
 const MIN_INFERENCE_TIMEOUT_MS = 120_000;
 let active;
+let paused;
 
 function report(job, state) {
   if (job.controller.signal.aborted) return;
@@ -11,6 +12,26 @@ function report(job, state) {
   return chrome.runtime.sendMessage({
     type: "vcl-offscreen-state", tabId: job.tabId, url: job.url, state,
   }).catch(() => {});
+}
+
+function pauseAtBoundary(job, releaseWorker) {
+  if (!job.pauseRequested) return;
+  const {signal} = job.controller;
+  signal.throwIfAborted();
+  releaseWorker?.();
+  job.pauseRequested = false;
+  paused = job;
+  active = undefined;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, {once: true});
+    job.resume = () => {
+      signal.removeEventListener("abort", abort);
+      delete job.resume;
+      resolve();
+    };
+    void chrome.runtime.sendMessage({type: "vcl-offscreen-paused"}).catch(() => {});
+  });
 }
 
 async function downloadTrack(job, url) {
@@ -210,6 +231,10 @@ async function recognize(job, samples) {
   try {
     for (let index = 0; index < total; index += 1) {
       signal.throwIfAborted();
+      await pauseAtBoundary(job, () => {
+        worker?.terminate();
+        worker = undefined;
+      });
       const clip = samples.subarray(index * SEGMENT_SAMPLES, (index + 1) * SEGMENT_SAMPLES);
       if (hasSpeechInput(clip)) {
         const startedAt = performance.now();
@@ -243,6 +268,7 @@ async function run(job) {
   try {
     const blob = await download(job);
     signal.throwIfAborted();
+    await pauseAtBoundary(job);
     await report(job, {phase: "processing", step: "decoding"});
     let samples;
     try {
@@ -261,9 +287,10 @@ async function run(job) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.target !== "vcl-offscreen" || sender.url !== chrome.runtime.getURL("bilibili.js")) return false;
-  if (message.type === "status") {
-    if (active) {
-      const {id, tabId, url, queued, state, cacheKeys, language} = active;
+  if (message.type === "status" || message.type === "paused") {
+    const job = message.type === "status" ? active : paused;
+    if (job) {
+      const {id, tabId, url, queued, state, cacheKeys, language} = job;
       reply({id, tabId, url, queued, state, cacheKeys, language});
     } else reply(null);
   } else if (message.type === "start" && !active) {
@@ -274,6 +301,18 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   } else if (active && active.id === message.id && ["cancel", "release"].includes(message.type)) {
     if (message.type === "cancel") active.controller.abort();
     active = undefined;
+    reply(true);
+  } else if (message.type === "pause" && active?.id === message.id && active.queued && !paused) {
+    active.pauseRequested = true;
+    reply(true);
+  } else if (message.type === "resume" && !active && paused?.id === message.id) {
+    active = paused;
+    paused = undefined;
+    active.resume();
+    reply(true);
+  } else if (message.type === "cancel" && paused?.id === message.id) {
+    paused.controller.abort();
+    paused = undefined;
     reply(true);
   } else reply(false);
   return false;

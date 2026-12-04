@@ -10,7 +10,7 @@
 
 1. 下载 **`VideoCaptioner-Windows-x64.exe`**，双击运行，等待程序解包内置组件。
 2. 在「链接字幕」粘贴 B 站或 YouTube 链接，点击「获取字幕」。
-3. 点击「复制字幕」，一起复制视频标题、可获取的简介和字幕。播放列表也可以「复制全部字幕」。
+3. 点击「复制字幕」，一起复制视频标题、可获取的简介和字幕。播放列表也可以「复制全部字幕」。复制文本末尾会加上「用简体中文回答」。
 
 程序自带 Python 运行时、FFmpeg、FFprobe 和 Deno。默认使用 B 接口（必剪）在线转录中英文音频，无需填写 API Key。需要完整视频时，点击「下载视频」。
 
@@ -18,9 +18,9 @@
 
 ## Chrome 和 Edge 扩展
 
-[下载 Chrome 和 Edge 扩展 v0.5.3](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.3)
+[下载 Chrome 和 Edge 扩展 v0.5.4](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.4)
 
-在 B 站或 YouTube 播放页，可以一键复制视频标题、简介和字幕。加入 B 站「稍后再看」后，扩展会在后台检查站内字幕，确认没有字幕才开始低占用转录。移出列表的字幕还会在本机保留 30 天。[浏览器扩展安装和用法](browser-extension/README.md)
+在 B 站或 YouTube 播放页，可以一键复制视频标题、简介和字幕，并在末尾附上「用简体中文回答」。B 站「稍后再看」从新到旧检查，确认没有站内字幕才转录。播放页主动点击时优先处理当前视频。[浏览器扩展安装和用法](browser-extension/README.md)
 
 ## 从源码运行
 
@@ -93,6 +93,8 @@ uv run videocaptioner-gui
 3. 点击「复制字幕」，复制所选视频的标题、可获取的简介和字幕纯文本。处理多个视频时，可用「复制全部字幕」按视频汇总。
 
 要下载完整视频，点击「下载视频」，完成后可直接打开工作目录下的 `链接下载` 文件夹。
+
+B 站「稍后再看」的播放链接带有 BV 或 AV 号时，桌面版会用原视频地址下载，并保留链接指定的分 P。
 
 
 ## LLM API 配置

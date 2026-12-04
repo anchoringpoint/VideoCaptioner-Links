@@ -125,7 +125,8 @@ async function readWatchLater() {
     throw new Error("B 站未返回有效的「稍后再看」列表，请稍后重试。");
   }
   const entries = new Map();
-  for (const item of list ?? []) {
+  const ordered = [...(list ?? [])].sort((left, right) => (Number(right.add_at) || 0) - (Number(left.add_at) || 0));
+  for (const item of ordered) {
     const ids = [item.bvid, `av${item.aid}`].filter(id => /^(?:BV[0-9A-Za-z]+|av[1-9]\d*)$/.test(id ?? ""));
     if (!ids.length) continue;
     let pages = Array.isArray(item.pages) ? item.pages : [];
