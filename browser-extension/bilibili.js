@@ -1,5 +1,20 @@
 const API = "https://api.bilibili.com";
-importScripts("video-page.js", "subtitle-cache.js", "transcription.js");
+importScripts("video-page.js", "subtitle-cache.js", "local-update.js", "transcription.js");
+
+const localUpdateAlarm = "vcl-local-update";
+
+async function watchForLocalUpdates() {
+  if (!await chrome.alarms.get(localUpdateAlarm)) {
+    await chrome.alarms.create(localUpdateAlarm, {periodInMinutes: 1});
+  }
+  await vclCheckInstalledUpdate();
+}
+
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === localUpdateAlarm) void vclCheckInstalledUpdate();
+});
+chrome.runtime.onStartup.addListener(() => { void watchForLocalUpdates(); });
+chrome.runtime.onInstalled.addListener(() => { void watchForLocalUpdates(); });
 
 async function readJson(url, credentials = "omit", cache = "default") {
   const response = await fetch(url, {

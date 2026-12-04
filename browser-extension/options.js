@@ -71,4 +71,8 @@ clearCache.addEventListener("click", () => {
   if (confirm("删除所有「稍后再看」列表外的缓存字幕（含 YouTube）？")) void updateCache(true);
 });
 reloadExtension.addEventListener("click", () => chrome.runtime.reload());
+void vclCheckInstalledUpdate();
+setInterval(() => {
+  if (document.visibilityState === "visible") void vclCheckInstalledUpdate();
+}, 2000);
 void updateCache();
