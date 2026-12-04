@@ -1,4 +1,5 @@
 const language = document.getElementById("language");
+const aiAnswerLanguage = document.getElementById("ai-answer-language");
 const automatic = document.getElementById("automatic");
 const automaticStatus = document.getElementById("automatic-status");
 const backgroundMode = document.getElementById("background-mode");
@@ -10,6 +11,17 @@ const status = document.getElementById("status");
 let savedAutomatic;
 let savingAutomatic = false;
 let automaticRevision = 0;
+let savedAiAnswerLanguage = vclDefaultAiAnswerLanguage;
+let answerLanguageRevision = 0;
+
+for (const [code, name] of vclAiAnswerLanguages) {
+  aiAnswerLanguage.add(new Option(code === vclDefaultAiAnswerLanguage ? `${name}（默认）` : name, code));
+}
+
+function showAiAnswerLanguage(value) {
+  savedAiAnswerLanguage = vclAiAnswerLanguage(value);
+  aiAnswerLanguage.value = savedAiAnswerLanguage;
+}
 
 function showSavedAutomatic(value) {
   savedAutomatic = value !== false;
@@ -19,18 +31,28 @@ function showSavedAutomatic(value) {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes.watchLaterAuto) return;
-  automaticRevision++;
-  automaticStatus.textContent = "";
-  showSavedAutomatic(changes.watchLaterAuto.newValue);
+  if (area !== "local") return;
+  if (changes.watchLaterAuto) {
+    automaticRevision++;
+    automaticStatus.textContent = "";
+    showSavedAutomatic(changes.watchLaterAuto.newValue);
+  }
+  if (changes.aiAnswerLanguage) {
+    answerLanguageRevision++;
+    showAiAnswerLanguage(changes.aiAnswerLanguage.newValue);
+  }
 });
 
 const initialAutomaticRevision = automaticRevision;
+const initialAnswerLanguageRevision = answerLanguageRevision;
 try {
-  const {transcriptionLanguage, watchLaterAuto, backgroundTranscriptionMode} =
-    await chrome.storage.local.get(["transcriptionLanguage", "watchLaterAuto", "backgroundTranscriptionMode"]);
+  const settings = await chrome.storage.local.get([
+    "transcriptionLanguage", "watchLaterAuto", "backgroundTranscriptionMode", "aiAnswerLanguage",
+  ]);
+  const {transcriptionLanguage, watchLaterAuto, backgroundTranscriptionMode} = settings;
   if (["zh", "en"].includes(transcriptionLanguage)) language.value = transcriptionLanguage;
   if (initialAutomaticRevision === automaticRevision) showSavedAutomatic(watchLaterAuto);
+  if (initialAnswerLanguageRevision === answerLanguageRevision) showAiAnswerLanguage(settings.aiAnswerLanguage);
   backgroundMode.value = backgroundTranscriptionMode === "fast" ? "fast" : "quiet";
 } catch {
   status.textContent = "无法读取设置。";
@@ -40,7 +62,24 @@ try {
   }
 }
 language.disabled = false;
+aiAnswerLanguage.disabled = false;
 backgroundMode.disabled = false;
+
+aiAnswerLanguage.addEventListener("change", async () => {
+  const value = aiAnswerLanguage.value;
+  const revision = answerLanguageRevision;
+  aiAnswerLanguage.disabled = true;
+  try {
+    await chrome.storage.local.set({aiAnswerLanguage: value});
+    if (revision === answerLanguageRevision) showAiAnswerLanguage(value);
+    status.textContent = "AI 回答语言已保存。";
+  } catch {
+    aiAnswerLanguage.value = savedAiAnswerLanguage;
+    status.textContent = "设置保存失败，请重试。";
+  } finally {
+    aiAnswerLanguage.disabled = false;
+  }
+});
 
 language.addEventListener("change", async () => {
   try {

@@ -53,7 +53,7 @@
 
   async function copyRecorded() {
     try {
-      await navigator.clipboard.writeText(recordedText);
+      if (!await copySubtitleText(recordedText, currentVideo()?.key)) return;
       status.textContent = resultWarning ? `已复制部分字幕。 ${resultWarning}` : "已复制，可粘贴到 AI Chat。";
     } catch {
       status.textContent = "请让视频标签页保持在前台，然后重试。";
@@ -224,8 +224,21 @@
     const description = typeof video.description === "string" ? video.description.trim() : "";
     const sections = title ? [title] : [];
     if (description && description !== "-") sections.push(`简介\n${description}`);
-    sections.push(`字幕\n${video.transcript}`, "用简体中文回答");
+    sections.push(`字幕\n${video.transcript}`);
     return sections.join("\n\n");
+  }
+
+  async function copySubtitleText(text, videoKey) {
+    let language = vclDefaultAiAnswerLanguage;
+    try {
+      const {aiAnswerLanguage} = await chrome.storage.local.get("aiAnswerLanguage");
+      language = vclAiAnswerLanguage(aiAnswerLanguage);
+    } catch {
+      // Keep cached subtitles copyable if extension storage is temporarily unavailable.
+    }
+    if (currentVideo()?.key !== videoKey) return false;
+    await navigator.clipboard.writeText(`${text}\n\n用${vclAiAnswerLanguages.get(language)}回答`);
+    return true;
   }
 
   function currentMetadata() {
@@ -393,7 +406,7 @@
       const result = await readYouTube(video, request.signal);
       if (request.signal.aborted || currentVideo()?.key !== video.key) return;
       if (!result?.transcript) throw new Error("未读取到可复制的字幕。");
-      await navigator.clipboard.writeText(formatVideo(result));
+      if (!await copySubtitleText(formatVideo(result), video.key)) return;
       status.textContent = "已复制，可粘贴到 AI Chat。";
     } catch (error) {
       if (request.signal.aborted || currentVideo()?.key !== video.key) return;

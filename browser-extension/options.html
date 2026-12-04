@@ -9,6 +9,7 @@
       h2 { margin: 0 0 8px; font-size: 15px; }
       label { display: block; margin-bottom: 6px; }
       button, select { font: inherit; max-width: 100%; }
+      #ai-answer-language { margin-bottom: 12px; }
       #background-mode { margin-bottom: 10px; }
       #automatic-status { margin: 0 0 8px; }
       #automatic-status:empty { display: none; }
@@ -16,10 +17,13 @@
     </style>
     <link rel="stylesheet" href="watch-later.css">
     <script src="local-update.js" defer></script>
+    <script src="ai-answer-language.js" defer></script>
     <script src="options.js" type="module"></script>
     <script src="watch-later.js" defer></script>
   </head>
   <body>
+    <label for="ai-answer-language">AI 回答语言</label>
+    <select id="ai-answer-language" disabled></select>
     <label for="language">本地转录语言</label>
     <select id="language" disabled>
       <option value="site">按网站默认（B 站中文，YouTube 英语）</option>

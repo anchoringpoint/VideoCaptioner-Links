@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VideoCaptioner Links · 复制字幕给 AI",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "minimum_chrome_version": "116",
   "description": "复制视频标题、简介和字幕，可在后台下载音轨并用本地 Whisper 转录。",
   "permissions": ["alarms", "clipboardWrite", "offscreen", "storage", "scripting", "webRequest", "declarativeNetRequestWithHostAccess"],
@@ -21,7 +21,7 @@
   "content_scripts": [
     {
       "matches": ["https://www.bilibili.com/*", "https://www.youtube.com/*"],
-      "js": ["video-page.js", "content.js"],
+      "js": ["video-page.js", "ai-answer-language.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }
