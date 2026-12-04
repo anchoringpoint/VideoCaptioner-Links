@@ -1,10 +1,14 @@
 # VideoCaptioner Links 浏览器扩展
 
+[下载 Chrome / Edge 扩展 v0.5.7](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.7) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.6/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
+
 在 B 站或 YouTube 视频页，点击播放器左侧的「复制字幕给 AI」。左侧空间不足时，按钮会放在播放器下方靠左。复制内容包含视频标题、可获取的简介和字幕，最后一行是「用简体中文回答」。
 
 VideoCaptioner Links 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)。扩展可以独立于桌面版使用。
 
 从 B 站「稍后再看」打开具体视频后，可以在播放器旁一键复制原视频链接，保留当前分 P。
+
+**v0.5.7** 修复字幕请求中断后按钮卡在「正在读取字幕…」的问题。读取期间可以取消，超时后会恢复按钮并提示重试。
 
 ## 提前转录「稍后再看」
 
@@ -36,7 +40,7 @@ YouTube 优先读取站内字幕，并支持播放器提供直接下载地址的
 
 从播放页主动开始的转录和后台的「优先速度」模式支持最多四个 CPU 线程。B 站优先下载码率较高的 AAC 音轨。检测到字幕陷入重复时，扩展会缩短窗口重识别，并提示仍可能漏句的段落。
 
-## 安装到 Chrome
+## 初次安装到 Chrome 或 Edge
 
 1. 解压浏览器扩展 ZIP。
 2. 打开 `chrome://extensions/`，开启「开发者模式」。
@@ -45,9 +49,11 @@ YouTube 优先读取站内字幕，并支持播放器提供直接下载地址的
 
 Edge 可以在 `edge://extensions/` 中用同样的方法加载。
 
-Windows 上可以直接运行发布页的「Windows ZIP 更新工具」，选择新版 ZIP。工具会覆盖原来的扩展目录，沿用原条目和字幕缓存。从 v0.5.6 升级时，扩展会自动重载。首次从旧版升到 v0.5.6 时，请在扩展管理页对原条目点一次「重新加载」。
+## 更新并保留字幕缓存
 
-手动更新时，也可以解压覆盖原扩展目录，然后在扩展选项的「扩展维护」中点击「重新加载扩展」。更新后刷新已打开的视频页。
+Windows 上运行「Windows ZIP 更新工具」，选择新版 ZIP。工具会覆盖原扩展目录，沿用原来的扩展条目和字幕缓存。已运行 v0.5.6 或更新版本时，扩展会自动重新加载。从 v0.5.5 或更早版本升级时，在扩展管理页找到原条目，点一次「重新加载」。
+
+手动更新时，可以把 ZIP 解压到原扩展目录，再对原条目点「重新加载」。两种方式更新后都需要刷新已打开的视频页。
 
 ## 字幕来源
 

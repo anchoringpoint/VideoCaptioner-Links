@@ -1,10 +1,16 @@
 <div align="center">
   <img src="./docs/images/logo.png" alt="VideoCaptioner Logo" width="100">
   <h1>VideoCaptioner Links</h1>
-  <p>粘贴 B 站或 YouTube 链接，获取并复制字幕文本。</p>
+  <p>在 B 站和 YouTube 播放页一键复制字幕给 AI，也可在 Windows 桌面版粘贴链接获取字幕。</p>
 
-  [下载 Windows 64 位版](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Windows-x64.exe) · [所有版本](https://github.com/anchoringpoint/VideoCaptioner-Links/releases)
+  [浏览器扩展](browser-extension/README.md) · [下载扩展 v0.5.7](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.7) · [下载 Windows 64 位版](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Windows-x64.exe)
 </div>
+
+## Chrome 和 Edge 扩展
+
+在视频播放页点击「复制字幕给 AI」，一次复制标题、可获取的简介和字幕，末尾附上「用简体中文回答」。B 站「稍后再看」会在后台从新到旧检查，确认没有站内字幕才下载音轨进行本地转录。主动点击播放页按钮时，当前视频优先处理。
+
+[扩展产品页与安装指南](browser-extension/README.md) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.6/VideoCaptioner-Links-Update-Windows.exe) · [所有发布版本](https://github.com/anchoringpoint/VideoCaptioner-Links/releases)
 
 ## 下载即用
 
@@ -15,12 +21,6 @@
 程序自带 Python 运行时、FFmpeg、FFprobe 和 Deno。默认使用 B 接口（必剪）在线转录中英文音频，无需填写 API Key。需要完整视频时，点击「下载视频」。
 
 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)，保留其 GPL-3.0 许可证。软件包包含 [FFmpeg 等第三方组件及来源说明](docs/third-party-notices.txt)。
-
-## Chrome 和 Edge 扩展
-
-[下载 Chrome 和 Edge 扩展 v0.5.7](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.7) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.6/VideoCaptioner-Links-Update-Windows.exe)
-
-在 B 站或 YouTube 播放页，可以一键复制视频标题、简介和字幕，并在末尾附上「用简体中文回答」。B 站「稍后再看」从新到旧检查，确认没有站内字幕才转录。播放页主动点击时优先处理当前视频。[浏览器扩展安装和用法](browser-extension/README.md)
 
 ## 从源码运行
 
