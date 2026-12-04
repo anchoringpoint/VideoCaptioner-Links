@@ -1,0 +1,87 @@
+#vcl-copy-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px 8px;
+  margin: 8px 0;
+  position: relative;
+  z-index: 1000;
+  font: 13px/1.45 system-ui, sans-serif;
+}
+
+#vcl-copy-control[hidden],
+#vcl-copy-control > [hidden],
+#vcl-copy-control > span:empty {
+  display: none;
+}
+
+#vcl-copy-control.vcl-side,
+#vcl-copy-control.vcl-floating {
+  position: fixed;
+  margin: 0;
+}
+
+#vcl-copy-control.vcl-side {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+#vcl-copy-control.vcl-floating {
+  left: 16px;
+  bottom: 24px;
+  max-width: min(370px, calc(100vw - 32px));
+}
+
+#vcl-copy-control button {
+  border: 1px solid #256848;
+  border-radius: 999px;
+  background: #216543;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+#vcl-copy-control.vcl-side button {
+  padding-inline: 6px;
+  text-wrap: balance;
+}
+
+#vcl-copy-control button:hover {
+  background: #184d32;
+}
+
+#vcl-copy-control button:disabled {
+  opacity: .72;
+  cursor: wait;
+}
+
+#vcl-copy-control .vcl-link {
+  background: #f0f6f2;
+  color: #153b28;
+}
+
+#vcl-copy-control .vcl-link:hover {
+  background: #d8ecdf;
+}
+
+#vcl-copy-control progress {
+  width: 84px;
+  max-width: 100%;
+  accent-color: #216543;
+}
+
+#vcl-copy-control .vcl-metrics {
+  font-variant-numeric: tabular-nums;
+}
+
+#vcl-copy-control.vcl-side > span,
+#vcl-copy-control.vcl-floating > span {
+  border-radius: 8px;
+  background: #eef5f0;
+  color: #153b28;
+  padding: 4px 6px;
+  overflow-wrap: anywhere;
+}

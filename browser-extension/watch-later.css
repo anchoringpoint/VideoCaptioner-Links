@@ -1,0 +1,185 @@
+#vcl-watch-launch,
+#vcl-watch-dialog {
+  color-scheme: light;
+  font: 14px/1.5 system-ui, sans-serif;
+  --vcl-ink: #153b28;
+  --vcl-accent: #216543;
+  --vcl-border: #dbe8df;
+}
+
+#vcl-watch-launch,
+#vcl-watch-dialog button {
+  appearance: none;
+  background: var(--vcl-accent);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: white;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+  min-height: 36px;
+  padding: 6px 14px;
+}
+
+#vcl-watch-launch {
+  position: fixed;
+  inset: auto auto 24px 16px;
+  z-index: 1001;
+  box-shadow: 0 3px 14px #153b2829;
+}
+
+#vcl-watch-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  width: min(560px, calc(100% - 32px));
+  max-height: min(680px, calc(100% - 36px));
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--vcl-border);
+  border-radius: 18px;
+  background: #fff;
+  color: var(--vcl-ink);
+  box-shadow: 0 20px 60px #10251b3d;
+  text-align: left;
+}
+
+#vcl-watch-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#vcl-watch-dialog::backdrop {
+  background: #111c18a3;
+}
+
+#vcl-watch-dialog [hidden] {
+  display: none;
+}
+
+#vcl-watch-dialog header,
+#vcl-watch-dialog footer,
+#vcl-watch-dialog nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+}
+
+#vcl-watch-dialog header {
+  justify-content: space-between;
+  padding-top: 16px;
+}
+
+#vcl-watch-dialog h2 {
+  margin: 0;
+  font: 700 20px/1.3 system-ui, sans-serif;
+}
+
+#vcl-watch-dialog nav {
+  padding-top: 0;
+  border-bottom: 1px solid var(--vcl-border);
+}
+
+#vcl-watch-dialog footer {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border-top: 1px solid var(--vcl-border);
+}
+
+#vcl-watch-dialog label.vcl-watch-auto {
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+#vcl-watch-dialog button.vcl-watch-secondary,
+#vcl-watch-dialog button[aria-pressed="false"] {
+  background: #f0f6f2;
+  border-color: var(--vcl-border);
+  color: var(--vcl-ink);
+}
+
+#vcl-watch-dialog button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+#vcl-watch-dialog section {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+
+#vcl-watch-dialog section[hidden],
+#vcl-watch-dialog [role="status"]:empty,
+#vcl-watch-dialog small:empty {
+  display: none;
+}
+
+#vcl-watch-dialog p {
+  margin: 12px 18px;
+  color: #3d5e4d;
+}
+
+#vcl-watch-dialog ul {
+  overflow: auto;
+  min-height: 0;
+  margin: 0 18px 12px;
+  padding: 0;
+  list-style: none;
+  overscroll-behavior: contain;
+}
+
+#vcl-watch-dialog li + li {
+  border-top: 1px solid var(--vcl-border);
+}
+
+#vcl-watch-dialog label,
+#vcl-watch-dialog .vcl-watch-task {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 4px;
+}
+
+#vcl-watch-dialog label {
+  cursor: pointer;
+}
+
+#vcl-watch-dialog .vcl-watch-task {
+  justify-content: space-between;
+}
+
+#vcl-watch-dialog li button {
+  flex-shrink: 0;
+}
+
+#vcl-watch-dialog input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--vcl-accent);
+}
+
+#vcl-watch-dialog strong,
+#vcl-watch-dialog a {
+  color: var(--vcl-ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#vcl-watch-dialog a:hover {
+  text-decoration: underline;
+}
+
+#vcl-watch-dialog small {
+  display: block;
+  color: #456756;
+  font: 12px/1.5 system-ui, sans-serif;
+}
+
+#vcl-watch-dialog [data-status="error"] small {
+  color: #a0342f;
+}

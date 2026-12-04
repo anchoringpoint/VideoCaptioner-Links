@@ -16,6 +16,12 @@
 
 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)，保留其 GPL-3.0 许可证。软件包包含 [FFmpeg 等第三方组件及来源说明](docs/third-party-notices.txt)。
 
+## Chrome 和 Edge 扩展
+
+[下载 Chrome 和 Edge 扩展 v0.5.0](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.0)
+
+在 B 站或 YouTube 播放页，可以一键复制视频标题、简介和字幕。加入 B 站「稍后再看」的视频会自动排队，处理完成后打开原视频即可复制全文。移出列表的字幕还会在本机保留 30 天。[浏览器扩展安装和用法](browser-extension/README.md)
+
 ## 从源码运行
 
 ```bash

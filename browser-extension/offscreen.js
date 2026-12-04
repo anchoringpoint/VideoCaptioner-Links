@@ -1,0 +1,273 @@
+const SAMPLE_RATE = 16_000;
+// Three 29-second Whisper windows with 8 seconds of overlap.
+const SEGMENT_SAMPLES = 71 * SAMPLE_RATE;
+const MIN_INFERENCE_TIMEOUT_MS = 120_000;
+let active;
+
+function report(job, state) {
+  if (job.controller.signal.aborted) return;
+  job.state = state;
+  if (job.queued && state.phase !== "ready" && state.phase !== "error") return;
+  return chrome.runtime.sendMessage({
+    type: "vcl-offscreen-state", tabId: job.tabId, url: job.url, state,
+  }).catch(() => {});
+}
+
+async function downloadTrack(job, url) {
+  const {signal} = job.controller;
+  const connection = new AbortController();
+  const abort = () => connection.abort(signal.reason);
+  signal.throwIfAborted();
+  signal.addEventListener("abort", abort, {once: true});
+  let timer;
+  const resetTimeout = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => connection.abort(new Error("音轨下载超时，请检查网络后重试。")), 45_000);
+  };
+  let total;
+  let received = 0;
+  let lastUpdate = -Infinity;
+  const parts = [];
+  try {
+    do {
+      resetTimeout();
+      const response = await fetch(url, {
+        credentials: "omit", redirect: "error", cache: "no-store",
+        headers: {Range: `bytes=${received}-`}, signal: connection.signal,
+      });
+      if (!response.ok || !response.body) throw new Error(`音轨下载失败（HTTP ${response.status}）。`);
+      const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
+      if (response.status === 206) {
+        if (!range || Number(range[1]) !== received || (total && total !== Number(range[3]))) {
+          throw new Error("下载服务器返回了不完整的音轨。");
+        }
+        total = Number(range[3]);
+      } else if (received) {
+        throw new Error("下载服务器无法继续传输音轨。");
+      } else {
+        total = response.headers.get("content-encoding") ? undefined
+          : Number(response.headers.get("content-length")) || undefined;
+      }
+
+      const previous = received;
+      const reader = response.body.getReader();
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        resetTimeout();
+        parts.push(value);
+        received += value.byteLength;
+        if (performance.now() - lastUpdate >= 200) {
+          lastUpdate = performance.now();
+          void report(job, {phase: "downloading", received, total});
+        }
+      }
+      if (received === previous || (range && received !== Number(range[2]) + 1) || (total && received > total)) {
+        throw new Error("音轨下载未完成，请重试。");
+      }
+    } while (total && received < total);
+    await report(job, {phase: "downloading", received, total: total ?? received});
+    return new Blob(parts, {type: job.media.type});
+  } finally {
+    connection.abort();
+    clearTimeout(timer);
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function download(job) {
+  let lastError;
+  for (const url of job.media.urls) {
+    try {
+      void report(job, {phase: "downloading", received: 0});
+      return await downloadTrack(job, url);
+    } catch (error) {
+      job.controller.signal.throwIfAborted();
+      lastError = error.name === "TypeError"
+        ? new Error("无法连接音轨下载服务器，请检查网络后重试。") : error;
+    }
+  }
+  throw lastError ?? new Error("未找到可下载的音轨。");
+}
+
+async function decodeTrack(blob) {
+  const decoder = new OfflineAudioContext(1, 1, SAMPLE_RATE);
+  const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
+  const samples = audio.getChannelData(0);
+  for (let channel = 1; channel < audio.numberOfChannels; channel += 1) {
+    const input = audio.getChannelData(channel);
+    for (let index = 0; index < samples.length; index += 1) samples[index] += input[index];
+  }
+  if (audio.numberOfChannels > 1) {
+    for (let index = 0; index < samples.length; index += 1) samples[index] /= audio.numberOfChannels;
+  }
+  return samples;
+}
+
+function hasSpeechInput(samples) {
+  let energy = 0;
+  for (const sample of samples) energy += sample ** 2;
+  return samples.length > 0 && energy / samples.length > 1e-6;
+}
+
+function infer(worker, samples, language, threads, signal, timeoutMs, onStep) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const end = (result, error) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      worker.onmessage = null;
+      worker.onerror = null;
+      if (error) reject(error);
+      else resolve(result);
+    };
+    const abort = () => end(undefined, signal.reason);
+    const timer = setTimeout(() => end(undefined, new DOMException("单段转录超时。", "TimeoutError")), timeoutMs);
+    signal.addEventListener("abort", abort, {once: true});
+    worker.onmessage = ({data}) => {
+      if (data.step) {
+        onStep(data.step);
+      } else if (data.error) {
+        end(undefined, new Error(data.error, {cause: data.loading ? "model" : undefined}));
+      } else {
+        end(data.result);
+      }
+    };
+    worker.onerror = event => end(undefined, new Error(event.message || "本地识别进程异常。", {cause: "model"}));
+    try {
+      const clip = samples.slice();
+      worker.postMessage({samples: clip, language, threads}, [clip.buffer]);
+    } catch (error) {
+      end(undefined, error);
+    }
+  });
+}
+
+async function recognize(job, samples) {
+  const {signal} = job.controller;
+  const total = Math.ceil(samples.length / SEGMENT_SAMPLES);
+  const parts = [];
+  let failed = 0;
+  let incomplete = 0;
+  let inferenceMs = 0;
+  let slowestMs = 0;
+  let threads = 4;
+  let worker;
+
+  function update(completed, step = "recognizing") {
+    const processed = Math.min(completed * SEGMENT_SAMPLES, samples.length);
+    const remainingSeconds = inferenceMs && processed
+      ? Math.ceil(inferenceMs * (samples.length - processed) / (1000 * processed))
+      : undefined;
+    return report(job, {phase: "processing", step, completed, total, failed, remainingSeconds});
+  }
+
+  async function process(clip, index) {
+    worker ??= new Worker("inference-worker.js", {type: "module"});
+    const startedAt = performance.now();
+    try {
+      const result = await infer(worker, clip, job.language, threads, signal,
+        Math.max(MIN_INFERENCE_TIMEOUT_MS, slowestMs * 4), step => { void update(index, step); });
+      slowestMs = Math.max(slowestMs, performance.now() - startedAt);
+      return result;
+    } catch (error) {
+      worker.terminate();
+      worker = undefined;
+      throw error;
+    }
+  }
+
+  async function recognizeClip(clip, index) {
+    try {
+      return await process(clip, index);
+    } catch (error) {
+      if (signal.aborted || error.name !== "TimeoutError") throw error;
+      threads = 2;
+      void update(index, "recovering");
+      const midpoint = Math.ceil(clip.length / 2);
+      const first = await process(clip.subarray(0, midpoint), index);
+      try {
+        const second = await process(clip.subarray(midpoint), index);
+        return {
+          text: [first.text, second.text].filter(Boolean).join(" "),
+          incomplete: first.incomplete || second.incomplete,
+        };
+      } catch (retryError) {
+        signal.throwIfAborted();
+        if (!first.text || retryError.cause === "model") throw retryError;
+        return {text: first.text, incomplete: true};
+      }
+    }
+  }
+
+  try {
+    for (let index = 0; index < total; index += 1) {
+      signal.throwIfAborted();
+      const clip = samples.subarray(index * SEGMENT_SAMPLES, (index + 1) * SEGMENT_SAMPLES);
+      if (hasSpeechInput(clip)) {
+        const startedAt = performance.now();
+        try {
+          const result = await recognizeClip(clip, index);
+          if (result.text) parts.push(result.text);
+          if (result.incomplete) incomplete += 1;
+        } catch (error) {
+          signal.throwIfAborted();
+          console.warn("VideoCaptioner local transcription:", error);
+          if (error.cause === "model") throw new Error("本地模型加载失败，请重新加载完整的扩展包。");
+          failed += 1;
+        }
+        inferenceMs += performance.now() - startedAt;
+      }
+      void update(index + 1);
+    }
+  } finally {
+    worker?.terminate();
+  }
+
+  const transcript = parts.join("\n");
+  if (!transcript) throw new Error(failed
+    ? "本地语音识别失败，请重试。" : "音轨中未识别到语音，请检查音轨和所选语言。");
+  return {phase: "ready", transcript, failed, incomplete, title: job.media.title, description: job.media.description};
+}
+
+async function run(job) {
+  const {signal} = job.controller;
+  let result;
+  try {
+    const blob = await download(job);
+    signal.throwIfAborted();
+    await report(job, {phase: "processing", step: "decoding"});
+    let samples;
+    try {
+      samples = await decodeTrack(blob);
+    } catch (error) {
+      console.warn("VideoCaptioner audio decode:", error);
+      throw new Error("下载完成，浏览器无法解码这条音轨。");
+    }
+    result = await recognize(job, samples);
+  } catch (error) {
+    if (signal.aborted) return;
+    result = {phase: "error", message: error.message ?? "后台转录失败，请重试。"};
+  }
+  await report(job, result);
+}
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.target !== "vcl-offscreen" || sender.url !== chrome.runtime.getURL("bilibili.js")) return false;
+  if (message.type === "status") {
+    if (active) {
+      const {id, tabId, url, queued, state, cacheKeys, language} = active;
+      reply({id, tabId, url, queued, state, cacheKeys, language});
+    } else reply(null);
+  } else if (message.type === "start" && !active) {
+    const {id, tabId, url, media, language, cacheKeys, queued} = message;
+    active = {id, tabId, url, media, language, cacheKeys, queued, controller: new AbortController()};
+    void run(active);
+    reply(true);
+  } else if (active && active.id === message.id && ["cancel", "release"].includes(message.type)) {
+    if (message.type === "cancel") active.controller.abort();
+    active = undefined;
+    reply(true);
+  } else reply(false);
+  return false;
+});

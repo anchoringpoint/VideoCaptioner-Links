@@ -1,0 +1,530 @@
+(() => {
+  const offscreenPage = chrome.runtime.getURL("offscreen.html");
+  const refererRuleId = 1;
+  const queueAlarm = "vcl-watch-later-queue";
+  const syncAlarm = "vcl-watch-later-sync";
+  const optionsPage = chrome.runtime.getURL("options.html");
+  const retryMinutes = [1, 5, 30, 120, 1440];
+  let starting;
+  let closing;
+  let queueOperations = Promise.resolve();
+  let syncOperations = Promise.resolve();
+
+  const videoUrl = value => vclVideoPage(value)?.url ?? null;
+
+  async function hasJobPage() {
+    return (await chrome.runtime.getContexts({
+      contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [offscreenPage],
+    })).length !== 0;
+  }
+
+  const jobPage = (type, data = {}) => chrome.runtime.sendMessage({target: "vcl-offscreen", type, ...data});
+
+  async function jobStatus() {
+    return await hasJobPage() ? jobPage("status") : null;
+  }
+
+  async function showState(tabId, url, state) {
+    if (tabId === undefined) return;
+    const badges = {resolving: "…", downloading: "↓", processing: "…", ready: "✓", error: "!"};
+    await Promise.allSettled([
+      chrome.action.setBadgeText({tabId, text: badges[state.phase] ?? ""}),
+      chrome.tabs.sendMessage(tabId, {type: "vcl-transcription-state", url, ...state}, {frameId: 0}),
+    ]);
+  }
+
+  function audioReferer(urls = []) {
+    return chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [refererRuleId],
+      addRules: urls.length ? [{
+        id: refererRuleId,
+        priority: 1,
+        action: {
+          type: "modifyHeaders",
+          requestHeaders: [{header: "Referer", operation: "set", value: "https://www.bilibili.com/"}],
+        },
+        condition: {
+          requestDomains: [...new Set(urls.map(url => new URL(url).hostname))],
+          initiatorDomains: [chrome.runtime.id],
+          resourceTypes: ["xmlhttprequest"],
+        },
+      }] : [],
+    });
+  }
+
+  function closeIdle() {
+    if (starting || closing) return closing;
+    closing = (async () => {
+      if (await hasJobPage()) {
+        if (await jobPage("status")) return;
+        await chrome.offscreen.closeDocument();
+      }
+      await audioReferer();
+    })().catch(error => console.warn("VideoCaptioner background cleanup:", error))
+      .finally(() => { closing = undefined; });
+    return closing;
+  }
+
+  function readYouTubeAudio(videoId) {
+    const responses = [
+      document.getElementById("movie_player")?.getPlayerResponse?.(),
+      window.ytInitialPlayerResponse,
+    ];
+    const player = responses.find(response => response?.videoDetails?.videoId === videoId
+      && response.playabilityStatus?.status === "OK" && !response.videoDetails.isLive);
+    const streaming = player?.streamingData;
+    const audio = (streaming?.adaptiveFormats ?? [])
+      .filter(format => /^audio\/(mp4|webm)\b/.test(format.mimeType ?? "") && format.url && !format.drmFamilies?.length)
+      .sort((a, b) => (b.audioTrack?.audioIsDefault === true) - (a.audioTrack?.audioIsDefault === true)
+        || a.bitrate - b.bitrate);
+    const combined = (streaming?.formats ?? [])
+      .filter(format => /^video\/mp4\b.*\bmp4a\./.test(format.mimeType ?? "") && format.url && !format.drmFamilies?.length)
+      .sort((a, b) => a.bitrate - b.bitrate);
+    return {
+      formats: [...audio, ...combined].map(format => ({url: format.url, type: format.mimeType.split(";")[0]})),
+      title: player?.videoDetails?.title,
+      description: player?.videoDetails?.shortDescription,
+    };
+  }
+
+  async function youtubeAudio(tabId, video) {
+    const [{result}] = await chrome.scripting.executeScript({
+      target: {tabId}, world: "MAIN", func: readYouTubeAudio, args: [video.key],
+    });
+    for (const format of result?.formats ?? []) {
+      try {
+        const url = new URL(format.url);
+        if (url.protocol === "https:" && !url.username && !url.password
+          && url.hostname.endsWith(".googlevideo.com") && url.pathname === "/videoplayback") {
+          return {urls: [url.href], type: format.type, title: result.title, description: result.description};
+        }
+      } catch {
+        // Ignore an invalid URL returned by the player.
+      }
+    }
+    throw new Error("YouTube 未提供可直接下载的音轨。可复制原视频链接，用 VideoCaptioner 桌面版后台下载转录。");
+  }
+
+  async function languageFor(video) {
+    const {transcriptionLanguage} = await chrome.storage.local.get("transcriptionLanguage").catch(() => ({}));
+    return ["zh", "en"].includes(transcriptionLanguage)
+      ? transcriptionLanguage : video.site === "bilibili" ? "zh" : "en";
+  }
+
+  async function start(tabId, video, queued) {
+    if (starting) return {busy: true};
+    const task = {id: queued?.id ?? crypto.randomUUID(), tabId, url: video.url, canceled: false};
+    starting = task;
+    try {
+      await closing;
+      if (await jobStatus()) return {busy: true};
+      await showState(tabId, video.url, {phase: "resolving"});
+      const language = await languageFor(video);
+      if (queued && await readSavedSubtitle(video.url, language)) return {ready: true};
+      const part = video.site === "bilibili" ? await bilibiliPart(new URL(video.url)) : null;
+      const cacheKeys = part?.cacheKeys ?? [video.url];
+      if (queued) {
+        const subtitles = await readBilibiliSubtitles(part).catch(() => null);
+        if (subtitles) {
+          await saveSubtitle(cacheKeys, "site", subtitles);
+          return {ready: true};
+        }
+      }
+      const media = part ? await bilibiliAudio(part) : await youtubeAudio(tabId, video);
+      if (task.canceled) return {canceled: true};
+      if (!await hasJobPage()) {
+        await chrome.offscreen.createDocument({
+          url: "offscreen.html", reasons: ["BLOBS"],
+          justification: "在浏览器内处理已下载的音频并本地转录。",
+        });
+      }
+      if (video.site === "bilibili") await audioReferer(media.urls);
+      if (task.canceled) return {canceled: true};
+      const response = await jobPage("start", {
+        id: task.id, tabId, url: video.url, media, language, cacheKeys, queued: Boolean(queued),
+      });
+      if (response !== true) throw new Error("无法启动本地转录，请稍后重试。");
+      return {ok: true};
+    } catch (error) {
+      if (task.canceled) return {canceled: true};
+      console.warn("VideoCaptioner background transcription:", error);
+      return {error: error.name === "Error" ? error.message : "获取音轨失败。请检查网络后重试。"};
+    } finally {
+      starting = undefined;
+      void closeIdle();
+    }
+  }
+
+  async function cancel(tabId, url, navigating = false) {
+    const matches = otherUrl => navigating ? otherUrl !== url : otherUrl === url;
+    if (starting?.tabId === tabId && matches(starting.url)) starting.canceled = true;
+    const job = await jobStatus();
+    if (job?.tabId === tabId && matches(job.url)) {
+      await jobPage("cancel", {id: job.id});
+      if (!starting) await closeIdle();
+      void runQueue().catch(() => {});
+    }
+    if (!navigating) await showState(tabId, url, {phase: "canceled"});
+    else await chrome.action.setBadgeText({tabId, text: ""}).catch(() => {});
+    return true;
+  }
+
+  const readQueue = async () => (await chrome.storage.local.get("watchLaterQueue")).watchLaterQueue ?? [];
+  const saveQueue = queue => chrome.storage.local.set({watchLaterQueue: queue});
+  const pending = task => task.status === "queued" || task.status === "running";
+
+  function serialQueue(operation) {
+    const result = queueOperations.then(operation);
+    queueOperations = result.catch(error => console.warn("VideoCaptioner watch later:", error));
+    return result;
+  }
+
+  async function ensureQueueAlarm() {
+    if (!await chrome.alarms.get(queueAlarm)) {
+      await chrome.alarms.create(queueAlarm, {periodInMinutes: 1});
+    }
+  }
+
+  function updateTask(task, status, message) {
+    task.status = status;
+    task.message = message ?? "";
+    if (status === "error" && task.automatic) {
+      const step = Math.min(task.failures ?? 0, retryMinutes.length - 1);
+      task.retryAt = Date.now() + retryMinutes[step] * 60_000;
+      task.failures = step + 1;
+    } else if (status === "ready" || status === "canceled") {
+      delete task.retryAt;
+      delete task.failures;
+    }
+  }
+
+  async function finish(job, queue) {
+    let state = job.state;
+    const task = job.queued && queue.find(item => item.id === job.id && item.status === "running");
+    if (task || !job.queued) {
+      const partial = state.failed || state.incomplete;
+      if (state.phase === "ready" && !partial) {
+        try {
+          await saveSubtitle(job.cacheKeys, job.language, state);
+        } catch (error) {
+          console.warn("VideoCaptioner subtitle cache:", error);
+          state = {...state, storageWarning: "字幕未能保存到本机，可重试。"};
+        }
+      }
+      if (task) {
+        if (state.phase === "error" || state.storageWarning || partial) {
+          updateTask(task, "error", state.message || state.storageWarning
+            || "部分片段识别失败或出现重复，请重试以获取完整字幕。");
+        } else {
+          updateTask(task, "ready");
+        }
+        await saveQueue(queue);
+      } else {
+        await showState(job.tabId, job.url, state);
+      }
+    }
+    await jobPage("release", {id: job.id});
+  }
+
+  function terminal(job) {
+    return ["ready", "error"].includes(job?.state?.phase);
+  }
+
+  function runQueue() {
+    return serialQueue(async () => {
+      const settings = await chrome.storage.local.get(["watchLaterQueue", "watchLaterAuto", "watchLaterSync"]);
+      const queue = settings.watchLaterQueue ?? [];
+      const active = await jobStatus();
+      if (terminal(active)) await finish(active, queue);
+      const auto = settings.watchLaterAuto !== false && settings.watchLaterSync?.ok;
+      const now = Date.now();
+      const jobs = queue.filter(task => task.automatic
+        ? auto && (pending(task) || (task.status === "error" && task.retryAt <= now))
+        : pending(task));
+      if (!jobs.length) {
+        await chrome.alarms.clear(queueAlarm);
+        void closeIdle();
+        return;
+      }
+      await ensureQueueAlarm();
+      if (starting || (active && !terminal(active))) return;
+      for (const item of jobs) {
+        updateTask(item, "running");
+        await saveQueue(queue);
+        const result = await start(undefined, vclVideoPage(item.url), item);
+        if (result.ok) return;
+        if (result.busy) {
+          updateTask(item, "queued");
+          await saveQueue(queue);
+          return;
+        }
+        updateTask(item, result.ready ? "ready" : "error", result.error ?? "");
+        await saveQueue(queue);
+      }
+      await chrome.alarms.clear(queueAlarm);
+    });
+  }
+
+  async function queueSnapshot() {
+    const queue = await readQueue();
+    const active = queue.some(pending) ? await jobStatus() : null;
+    const {watchLaterAuto, watchLaterSync} = await chrome.storage.local.get(["watchLaterAuto", "watchLaterSync"]);
+    return {
+      queue: queue.map(item => item.id === active?.id && !terminal(active)
+        ? {...item, progress: active.state} : item),
+      automatic: watchLaterAuto !== false, sync: watchLaterSync,
+    };
+  }
+
+  async function subtitleStatus(video) {
+    const language = await languageFor(video);
+    const saved = await readSavedSubtitle(video.url, language).catch(() => undefined);
+    if (saved) return {saved};
+    if (video.site !== "bilibili") return {};
+    const {watchLaterQueue = [], watchLaterAuto, watchLaterSync} =
+      await chrome.storage.local.get(["watchLaterQueue", "watchLaterAuto", "watchLaterSync"]);
+    const task = watchLaterQueue.find(item => item.url === video.url || item.urls?.includes(video.url));
+    for (const link of task?.urls ?? []) {
+      if (link === video.url) continue;
+      const alternate = await readSavedSubtitle(link, language).catch(() => undefined);
+      if (alternate) return {saved: alternate};
+    }
+    return {queued: task && pending(task) && (!task.automatic
+      || (watchLaterAuto !== false && watchLaterSync?.ok)) ? task.status : undefined};
+  }
+
+  function queueItem(entry, automatic = false) {
+    return {
+      id: crypto.randomUUID(), url: entry.url, urls: entry.urls,
+      title: typeof entry.title === "string" ? entry.title.slice(0, 400) : entry.url,
+      status: "queued", automatic,
+    };
+  }
+
+  function changeQueue(message) {
+    const result = serialQueue(async () => {
+      const queue = await readQueue();
+      if (message.type === "vcl-watch-later-enqueue") {
+        if (!Array.isArray(message.items)) throw new Error("请选择要提前转录的视频。");
+        for (const entry of message.items) {
+          const video = vclVideoPage(entry?.url);
+          if (video?.site !== "bilibili" || video.url !== entry.url) continue;
+          const index = queue.findIndex(item => item.url === video.url);
+          if (index < 0 || !pending(queue[index]) || (queue[index].automatic && queue[index].status === "queued")) {
+            if (index >= 0) queue.splice(index, 1);
+            queue.push(queueItem({url: video.url, title: entry.title}));
+          }
+        }
+      } else {
+        const index = queue.findIndex(item => item.id === message.id);
+        if (index >= 0) {
+          const task = queue[index];
+          if (message.type === "vcl-watch-later-retry" && ["error", "canceled"].includes(task.status)) {
+            const {watchLaterAuto, watchLaterSync} = await chrome.storage.local.get(["watchLaterAuto", "watchLaterSync"]);
+            queue.splice(index, 1);
+            queue.push(queueItem(task, task.automatic && watchLaterAuto !== false && watchLaterSync?.ok));
+          } else if (message.type === "vcl-watch-later-cancel" && pending(task)) {
+            const active = await jobStatus();
+            if (active?.id === task.id && terminal(active)) {
+              await finish(active, queue);
+            } else {
+              updateTask(task, "canceled");
+              await saveQueue(queue);
+              if (active?.id === task.id) await jobPage("cancel", {id: task.id});
+            }
+          }
+        }
+      }
+      if (queue.some(pending)) await ensureQueueAlarm();
+      await saveQueue(queue);
+      return {queue};
+    });
+    void result.then(() => runQueue(), () => {}).catch(() => {});
+    return result;
+  }
+
+  function syncWatchLater() {
+    const result = syncOperations.then(async () => {
+      let items;
+      try {
+        items = await readWatchLater();
+      } catch (error) {
+        const message = error.name === "Error" ? error.message : "同步「稍后再看」超时，将自动重试。";
+        const {watchLaterSync, subtitleCacheCheckedOfflineAt = 0} =
+          await chrome.storage.local.get(["watchLaterSync", "subtitleCacheCheckedOfflineAt"]);
+        const updates = {};
+        if (watchLaterSync?.ok !== false || watchLaterSync.message !== message) {
+          updates.watchLaterSync = {ok: false, message};
+        }
+        const now = Date.now();
+        if (now - subtitleCacheCheckedOfflineAt >= SUBTITLE_DAY_MS) {
+          await manageSubtitleCache(null, "expire");
+          updates.subtitleCacheCheckedOfflineAt = now;
+          updates.subtitleCacheChangedAt = now;
+        }
+        if (Object.keys(updates).length) await chrome.storage.local.set(updates);
+        throw new Error(message);
+      }
+      return serialQueue(async () => {
+        const {watchLaterQueue = [], watchLaterAuto, watchLaterMemberUrls = [], subtitleCacheCheckedAt = 0} =
+          await chrome.storage.local.get([
+            "watchLaterQueue", "watchLaterAuto", "watchLaterMemberUrls", "subtitleCacheCheckedAt",
+          ]);
+        const previousQueue = JSON.stringify(watchLaterQueue);
+        const members = new Set(items.flatMap(item => item.urls));
+        const queue = watchLaterQueue.filter(task => members.has(task.url));
+        if (queue.length !== watchLaterQueue.length) {
+          const active = await jobStatus();
+          if (active?.queued && !members.has(active.url)) {
+            if (terminal(active)) await finish(active, watchLaterQueue);
+            else await jobPage("cancel", {id: active.id});
+          }
+        }
+        const automatic = watchLaterAuto !== false;
+        if (automatic) {
+          const known = new Map(queue.map(task => [task.url, task]));
+          const keys = await savedSubtitleKeys();
+          const language = await languageFor({site: "bilibili"});
+          for (const entry of items) {
+            const previous = entry.urls.map(url => known.get(url)).find(Boolean);
+            const cached = entry.urls.some(url => keys.has(`site:${url}`) || keys.has(`${language}:${url}`));
+            if (!previous) {
+              const item = queueItem(entry, true);
+              if (cached) updateTask(item, "ready");
+              queue.push(item);
+            } else {
+              previous.urls = entry.urls;
+              if (previous.status === "ready" && !cached) updateTask(previous, "queued");
+              if (cached && ["canceled", "error"].includes(previous.status)) updateTask(previous, "ready");
+              if (previous.status === "error" && !previous.automatic) {
+                previous.automatic = true;
+                updateTask(previous, "queued");
+              }
+            }
+          }
+        }
+        const now = Date.now();
+        const stored = {
+          watchLaterMemberUrls: [...members], watchLaterSync: {ok: true, at: now},
+        };
+        if (previousQueue !== JSON.stringify(queue)) stored.watchLaterQueue = queue;
+        if (members.size !== watchLaterMemberUrls.length
+          || watchLaterMemberUrls.some(url => !members.has(url))
+          || now - subtitleCacheCheckedAt >= SUBTITLE_DAY_MS) {
+          await manageSubtitleCache(members, "expire");
+          stored.subtitleCacheCheckedAt = now;
+          stored.subtitleCacheChangedAt = now;
+        }
+        await chrome.storage.local.set(stored);
+        return {items, queue, automatic, sync: stored.watchLaterSync};
+      });
+    });
+    syncOperations = result.catch(() => {});
+    void result.then(() => runQueue(), () => runQueue()).catch(() => {});
+    return result;
+  }
+
+  async function scheduleSync() {
+    const {watchLaterAuto} = await chrome.storage.local.get("watchLaterAuto");
+    const periodInMinutes = watchLaterAuto === false ? 24 * 60 : 1;
+    const alarm = await chrome.alarms.get(syncAlarm);
+    if (alarm?.periodInMinutes !== periodInMinutes) {
+      await chrome.alarms.create(syncAlarm, {periodInMinutes});
+    }
+  }
+
+  async function startWatching() {
+    await scheduleSync();
+    await syncWatchLater();
+  }
+
+  chrome.webRequest.onCompleted.addListener(details => {
+    if (details.method !== "POST" || details.statusCode < 200 || details.statusCode >= 300
+      || details.initiator !== "https://www.bilibili.com"
+      || !/^\/x\/v2\/history\/toview\/(add|del|clear)\/?$/.test(new URL(details.url).pathname)) return;
+    void syncWatchLater().catch(() => {});
+  }, {urls: ["https://api.bilibili.com/x/v2/history/toview/*"], types: ["xmlhttprequest"]});
+
+  chrome.alarms.onAlarm.addListener(alarm => {
+    if (alarm.name === queueAlarm) void runQueue().catch(() => {});
+    if (alarm.name === syncAlarm) void startWatching().catch(() => {});
+  });
+  chrome.runtime.onStartup.addListener(() => { void startWatching().catch(() => {}); });
+  chrome.runtime.onInstalled.addListener(() => { void startWatching().catch(() => {}); });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes.watchLaterAuto || changes.transcriptionLanguage)) {
+      void startWatching().catch(() => {});
+    }
+  });
+
+  async function cacheSettings(clear) {
+    if (clear) {
+      await syncWatchLater();
+      return serialQueue(async () => {
+        const {watchLaterMemberUrls} = await chrome.storage.local.get("watchLaterMemberUrls");
+        const stats = await manageSubtitleCache(new Set(watchLaterMemberUrls), "clear");
+        await chrome.storage.local.set({subtitleCacheChangedAt: Date.now()});
+        return stats;
+      });
+    }
+    const {watchLaterMemberUrls} = await chrome.storage.local.get("watchLaterMemberUrls");
+    return manageSubtitleCache(watchLaterMemberUrls ? new Set(watchLaterMemberUrls) : null);
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type === "vcl-offscreen-state" && sender.url === offscreenPage) {
+      const {tabId, url, state} = message;
+      const result = terminal(message) ? runQueue() : showState(tabId, url, state);
+      result.then(() => reply(true), () => reply(false));
+      return true;
+    }
+    if (sender.id === chrome.runtime.id && sender.url === optionsPage
+      && ["vcl-cache-stats", "vcl-cache-clear"].includes(message?.type)) {
+      cacheSettings(message.type === "vcl-cache-clear").then(reply, error => reply({error: error.message}));
+      return true;
+    }
+    if (sender.frameId !== 0 || sender.id !== chrome.runtime.id || sender.tab?.id === undefined) return false;
+    if (message?.type?.startsWith("vcl-watch-later-") && vclWatchLaterPage(new URL(sender.url))) {
+      const task = {
+        "vcl-watch-later-list": syncWatchLater,
+        "vcl-watch-later-state": queueSnapshot,
+        "vcl-watch-later-enqueue": () => changeQueue(message),
+        "vcl-watch-later-retry": () => changeQueue(message),
+        "vcl-watch-later-cancel": () => changeQueue(message),
+      }[message.type];
+      if (!task) return false;
+      task().then(reply, error => reply({error: error.name === "Error" ? error.message : "操作超时，请重试。"}));
+      return true;
+    }
+    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status"].includes(message?.type)) {
+      return false;
+    }
+    const video = vclVideoPage(sender.url);
+    const tabId = sender.tab.id;
+    if (message.type === "vcl-video-navigated") {
+      void cancel(tabId, video?.url, true).catch(() => {});
+      return false;
+    }
+    if (!video || message.url !== video.url) return false;
+    const task = message.type === "vcl-subtitle-status" ? subtitleStatus(video)
+      : message.type === "vcl-transcribe" ? subtitleStatus(video).then(async status => {
+        if (status.saved || status.queued) return status;
+        const result = await start(tabId, video);
+        if (result.busy) return {error: "另一项后台转录正在处理，请稍后重试。"};
+        return result;
+      }) : cancel(tabId, video.url);
+    task.then(reply, () => reply({error: "无法连接后台转录，请重试。"}));
+    return true;
+  });
+
+  chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.status === "loading") void cancel(tabId, null, true).catch(() => {});
+    else if (change.url) void cancel(tabId, videoUrl(change.url), true).catch(() => {});
+  });
+  chrome.tabs.onRemoved.addListener(tabId => { void cancel(tabId, null, true).catch(() => {}); });
+  chrome.action.onClicked.addListener(tab => {
+    if (tab.id !== undefined) {
+      chrome.tabs.sendMessage(tab.id, {type: "vcl-start-from-toolbar"}, {frameId: 0}).catch(() => {});
+    }
+  });
+})();
