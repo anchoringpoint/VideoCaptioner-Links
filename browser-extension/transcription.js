@@ -5,6 +5,8 @@
   const syncAlarm = "vcl-watch-later-sync";
   const optionsPage = chrome.runtime.getURL("options.html");
   const retryMinutes = [1, 5, 30, 120, 1440];
+  const SUBTITLE_LOOKUP_TIMEOUT_MS = 25_000;
+  const subtitleLookups = new Map();
   let starting;
   let closing;
   let queueOperations = Promise.resolve();
@@ -168,6 +170,8 @@
 
   async function cancel(tabId, url, navigating = false) {
     const matches = otherUrl => navigating ? otherUrl !== url : otherUrl === url;
+    const lookup = subtitleLookups.get(tabId);
+    if (lookup && matches(lookup.url)) lookup.controller.abort();
     if (starting?.tabId === tabId && matches(starting.url)) starting.canceled = true;
     const changed = await serialQueue(async () => {
       const waiting = await readPriorities();
@@ -182,8 +186,7 @@
       return remaining.length !== waiting.length;
     });
     if (changed) void runQueue().catch(() => {});
-    if (!navigating) await showState(tabId, url, {phase: "canceled"});
-    else await chrome.action.setBadgeText({tabId, text: ""}).catch(() => {});
+    await chrome.action.setBadgeText({tabId, text: ""}).catch(() => {});
     return true;
   }
 
@@ -253,19 +256,21 @@
   }
 
   function isSameVideo(job, request) {
-    return job.url === request.video.url || request.part?.cacheKeys.includes(job.url);
+    return job.url === request.video.url || request.part?.cacheKeys?.includes(job.url);
   }
 
   async function runPriority(requests, paused) {
     while (requests.length) {
-      const {tabId, video, part} = requests[0];
+      const request = requests[0];
+      const {tabId, part} = request;
       const tab = await chrome.tabs.get(tabId).catch(() => null);
+      const video = vclVideoPage(tab?.url);
       let running = false;
-      if (videoUrl(tab?.url) === video.url) {
+      if (video && isSameVideo(video, request)) {
         const {saved} = await subtitleStatus(video);
         if (saved) {
           await showState(tabId, video.url, {phase: "ready", ...saved});
-        } else if (paused && isSameVideo(paused, requests[0])) {
+        } else if (paused && isSameVideo(paused, request)) {
           running = await jobPage("resume", {id: paused.id});
           if (running) await showState(tabId, video.url, {phase: "queued", running: true});
         } else {
@@ -357,15 +362,17 @@
       || (watchLaterAuto !== false && watchLaterSync?.ok)) ? task.status : undefined};
   }
 
-  async function requestSubtitle(tabId, video) {
+  async function lookupSubtitle(tabId, video, signal) {
     let status = await subtitleStatus(video);
+    signal.throwIfAborted();
     if (status.saved) return status;
     let part;
     if (video.site === "bilibili") {
-      part = await bilibiliPart(new URL(video.url));
-      const subtitles = await readBilibiliSubtitles(part);
+      part = await bilibiliPart(new URL(video.url), signal);
+      const subtitles = await readBilibiliSubtitles(part, signal);
+      signal.throwIfAborted();
       if (subtitles) {
-        await saveSubtitle(part.cacheKeys, "site", subtitles)
+        void saveSubtitle(part.cacheKeys, "site", subtitles)
           .catch(error => console.warn("VideoCaptioner subtitle cache:", error));
         return {saved: {...subtitles, source: "site"}};
       }
@@ -373,18 +380,51 @@
       if (status.saved) return status;
     }
     const result = await serialQueue(async () => {
+      signal.throwIfAborted();
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (videoUrl(tab?.url) !== video.url) return {canceled: true};
+      const current = vclVideoPage(tab?.url);
+      if (!current || !isSameVideo(current, {video, part})) return {canceled: true};
       const active = await jobStatus();
+      signal.throwIfAborted();
       if (active?.queued && isSameVideo(active, {video, part})) return {queued: "running"};
       const requests = (await readPriorities()).filter(request => request.tabId !== tabId);
       requests.push({tabId, video, part});
       await ensureQueueAlarm();
+      signal.throwIfAborted();
       await savePriorities(requests);
+      if (signal.aborted) {
+        await savePriorities(requests.filter(request => request.tabId !== tabId));
+        signal.throwIfAborted();
+      }
       return {priority: true};
     });
     if (result.priority) void runQueue().catch(() => {});
     return result;
+  }
+
+  async function requestSubtitle(tabId, video) {
+    subtitleLookups.get(tabId)?.controller.abort();
+    const controller = new AbortController();
+    const lookup = {url: video.url, controller};
+    subtitleLookups.set(tabId, lookup);
+    const timer = setTimeout(() => controller.abort(new DOMException("读取字幕超时。", "TimeoutError")),
+      SUBTITLE_LOOKUP_TIMEOUT_MS);
+    const interrupted = new Promise(resolve => {
+      controller.signal.addEventListener("abort", () => {
+        resolve(controller.signal.reason.name === "TimeoutError"
+          ? {error: "读取字幕超时，请重试。"} : {canceled: true});
+      }, {once: true});
+    });
+    try {
+      return await Promise.race([lookupSubtitle(tabId, video, controller.signal), interrupted]);
+    } catch (error) {
+      if (error.name === "TimeoutError") return {error: "读取字幕超时，请重试。"};
+      if (controller.signal.aborted) return {canceled: true};
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      if (subtitleLookups.get(tabId) === lookup) subtitleLookups.delete(tabId);
+    }
   }
 
   function queueItem(entry, automatic = false) {

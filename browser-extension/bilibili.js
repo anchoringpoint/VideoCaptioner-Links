@@ -16,21 +16,22 @@ chrome.alarms.onAlarm.addListener(alarm => {
 chrome.runtime.onStartup.addListener(() => { void watchForLocalUpdates(); });
 chrome.runtime.onInstalled.addListener(() => { void watchForLocalUpdates(); });
 
-async function readJson(url, credentials = "omit", cache = "default") {
+async function readJson(url, credentials = "omit", cache = "default", signal) {
+  const timeout = AbortSignal.timeout(8000);
   const response = await fetch(url, {
     credentials,
     cache,
     redirect: "error",
-    signal: AbortSignal.timeout(8000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!response.ok) throw new Error("B 站暂时无法提供视频数据。");
   return response.json();
 }
 
-async function apiData(path, query, credentials) {
+async function apiData(path, query, credentials, signal) {
   const url = new URL(path, API);
   url.search = new URLSearchParams(query);
-  const result = await readJson(url, credentials);
+  const result = await readJson(url, credentials, undefined, signal);
   if (result.code !== 0 || !result.data) throw new Error("B 站暂时无法提供视频资料。");
   return result.data;
 }
@@ -57,7 +58,7 @@ function pickSubtitle(tracks) {
     ?? available[0];
 }
 
-async function bilibiliPart(pageUrl) {
+async function bilibiliPart(pageUrl, signal) {
   const match = /^\/video\/(BV[0-9A-Za-z]+|av[0-9]+)\/?$/.exec(pageUrl.pathname);
   if (!match || pageUrl.origin !== "https://www.bilibili.com") {
     throw new Error("请在 B 站视频播放页使用。");
@@ -65,7 +66,7 @@ async function bilibiliPart(pageUrl) {
 
   const id = match[1];
   const query = id.startsWith("BV") ? {bvid: id} : {aid: id.slice(2)};
-  const video = await apiData("/x/web-interface/view", query);
+  const video = await apiData("/x/web-interface/view", query, undefined, signal);
   const pageNumber = Number(pageUrl.searchParams.get("p") || 1);
   const part = video.pages?.find(page => page.page === pageNumber);
   const cid = part?.cid ?? (pageNumber === 1 ? video.cid : undefined);
@@ -107,12 +108,12 @@ async function bilibiliAudio(part) {
   return {urls: [...new Set(urls)], title, description, type: "audio/mp4"};
 }
 
-async function readBilibiliSubtitles({query, cid, title, description, video, pageNumber}) {
+async function readBilibiliSubtitles({query, cid, title, description, video, pageNumber}, signal) {
   // The public view data describes the first part. Other parts need their own track list.
   const publicTracks = pageNumber === 1 ? video.subtitle?.list : undefined;
   let track = pickSubtitle(publicTracks);
   if (!track) {
-    const player = await apiData("/x/player/wbi/v2", {...query, cid}, "include");
+    const player = await apiData("/x/player/wbi/v2", {...query, cid}, "include", signal);
     const tracks = player.subtitle?.subtitles;
     track = pickSubtitle(tracks);
     if (!track) {
@@ -123,7 +124,7 @@ async function readBilibiliSubtitles({query, cid, title, description, video, pag
     }
   }
 
-  const subtitles = await readJson(subtitleUrl(track.subtitle_url));
+  const subtitles = await readJson(subtitleUrl(track.subtitle_url), undefined, undefined, signal);
   const lines = Array.isArray(subtitles.body) ? subtitles.body : [];
   const transcript = lines.map(line => typeof line?.content === "string" ? line.content.trim() : "")
     .filter(Boolean).join("\n");

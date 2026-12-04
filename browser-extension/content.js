@@ -1,5 +1,6 @@
 (() => {
   const LABEL = "复制字幕给 AI";
+  const BACKGROUND_REPLY_TIMEOUT_MS = 28_000;
   const root = document.createElement("div");
   root.id = "vcl-copy-control";
   const copy = document.createElement("button");
@@ -38,6 +39,10 @@
     return vclVideoPage(location.href);
   }
 
+  async function sendBackground(message) {
+    return chrome.runtime.sendMessage(message);
+  }
+
   function rememberSubtitle(result) {
     const fallback = currentMetadata();
     recordedText = formatVideo({
@@ -56,7 +61,7 @@
   }
 
   async function loadLocalSubtitle(video, invalidate = false) {
-    const result = await chrome.runtime.sendMessage({type: "vcl-subtitle-status", url: video.url}).catch(() => null);
+    const result = await sendBackground({type: "vcl-subtitle-status", url: video.url}).catch(() => null);
     if (video.key !== displayedKey || video.key !== currentVideo()?.key
       || activeRequest || (copy.disabled && jobPhase !== "queued")) return;
     if (result && !result.error) {
@@ -83,6 +88,7 @@
     if (key !== displayedKey) {
       displayedKey = key;
       activeRequest?.abort();
+      activeRequest = undefined;
       offerTranscription = false;
       copy.disabled = false;
       copy.textContent = LABEL;
@@ -94,7 +100,7 @@
       status.textContent = "";
       metrics.textContent = "";
       progress.hidden = true;
-      chrome.runtime.sendMessage({type: "vcl-video-navigated"}).catch(() => {});
+      void sendBackground({type: "vcl-video-navigated"}).catch(() => {});
       if (video) void loadLocalSubtitle(video);
     }
     const anchor = video && (document.querySelector(video.site === "youtube"
@@ -267,21 +273,21 @@
     const foreground = ["resolving", "downloading", "processing"].includes(jobPhase);
     copy.disabled = foreground || ["checking", "priority", "queued"].includes(jobPhase);
     copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
-    cancel.hidden = !foreground && jobPhase !== "priority";
+    cancel.hidden = !foreground && !["checking", "priority"].includes(jobPhase);
     copyLink.hidden = !currentVideo()?.watchLater && !offerTranscription && !["error", "canceled"].includes(jobPhase);
     resultWarning = [
       message.failed ? `${message.failed} 段转录失败。` : "",
       message.incomplete ? `${message.incomplete} 段识别出现重复，可能漏句。` : "",
     ].filter(Boolean).join(" ");
     const text = {
-      checking: "",
+      checking: "正在检查本机缓存和站内字幕…",
       priority: "已优先安排，等待转录开始…",
       resolving: "优先处理当前视频，正在查找音轨…",
       downloading: "优先转录 · 正在下载音轨…",
       queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
       ready: resultWarning ? `${resultWarning} 已识别的字幕仍可复制。`
         : message.storageWarning || "字幕已就绪，可点击复制。",
-      canceled: "已取消本地转录。",
+      canceled: message.message || "已取消本次请求。",
       error: message.message,
     }[jobPhase] ?? "";
     const step = {
@@ -315,27 +321,51 @@
   });
 
   async function startTranscription(video, copySaved = false) {
+    const request = new AbortController();
+    activeRequest = request;
     offerTranscription = true;
     showJob({phase: video.site === "bilibili" ? "checking" : "resolving"});
-    const result = await chrome.runtime.sendMessage({type: "vcl-transcribe", url: video.url})
-      .catch(() => ({error: "无法连接后台转录，请重试。"}));
-    if (currentVideo()?.key === video.key && jobPhase !== "canceled" && !result?.ok && !result?.canceled) {
-      if (result?.saved) {
-        showJob({phase: "ready", ...result.saved});
-        if (copySaved) await copyRecorded();
-      } else if (result?.queued) {
-        showJob({phase: "queued", running: result.queued === "running"});
-        void loadLocalSubtitle(video);
-      } else if (result?.priority) {
-        if (["checking", "resolving"].includes(jobPhase)) showJob({phase: "priority"});
-      } else showJob({phase: "error", message: result?.error ?? "无法获取字幕，请重试。"});
+    let result;
+    let timer;
+    try {
+      result = await Promise.race([
+        sendBackground({type: "vcl-transcribe", url: video.url}),
+        new Promise(resolve => {
+          timer = setTimeout(() => resolve({error: "读取字幕超时，可重试。"}), BACKGROUND_REPLY_TIMEOUT_MS);
+        }),
+      ]);
+    } catch (error) {
+      result = {error: !chrome.runtime?.id || /extension context invalidated/i.test(error.message)
+        ? "扩展已重新加载，请刷新当前视频页。"
+        : "无法连接后台转录，请重试。"};
+    } finally {
+      clearTimeout(timer);
+    }
+    if (activeRequest !== request) return;
+    activeRequest = undefined;
+    if (currentVideo()?.key !== video.key || result?.ok) return;
+    if (result?.saved) {
+      showJob({phase: "ready", ...result.saved});
+      if (copySaved) await copyRecorded();
+    } else if (result?.queued) {
+      showJob({phase: "queued", running: result.queued === "running"});
+      void loadLocalSubtitle(video);
+    } else if (result?.priority) {
+      if (["checking", "resolving"].includes(jobPhase)) showJob({phase: "priority"});
+    } else if (result?.canceled) {
+      showJob({phase: "canceled", message: "本次读取已结束，可以重试。"});
+    } else if (["checking", "resolving"].includes(jobPhase)) {
+      showJob({phase: "error", message: result?.error ?? "无法获取字幕，请重试。"});
     }
   }
 
-  cancel.addEventListener("click", async () => {
+  cancel.addEventListener("click", () => {
     const url = currentVideo()?.url;
-    await chrome.runtime.sendMessage({type: "vcl-cancel-transcription", url}).catch(() => {});
-    if (url === currentVideo()?.url && copy.disabled) showJob({phase: "canceled"});
+    if (!url) return;
+    activeRequest?.abort();
+    activeRequest = undefined;
+    showJob({phase: "canceled"});
+    void sendBackground({type: "vcl-cancel-transcription", url}).catch(() => {});
   });
 
   copy.addEventListener("click", async () => {
