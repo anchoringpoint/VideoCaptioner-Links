@@ -1,18 +1,22 @@
 const language = document.getElementById("language");
 const automatic = document.getElementById("automatic");
+const backgroundMode = document.getElementById("background-mode");
 const cacheSummary = document.getElementById("cache-summary");
 const clearCache = document.getElementById("clear-cache");
 const status = document.getElementById("status");
 
 try {
-  const {transcriptionLanguage, watchLaterAuto} = await chrome.storage.local.get(["transcriptionLanguage", "watchLaterAuto"]);
+  const {transcriptionLanguage, watchLaterAuto, backgroundTranscriptionMode} =
+    await chrome.storage.local.get(["transcriptionLanguage", "watchLaterAuto", "backgroundTranscriptionMode"]);
   if (["zh", "en"].includes(transcriptionLanguage)) language.value = transcriptionLanguage;
   automatic.checked = watchLaterAuto !== false;
+  backgroundMode.value = backgroundTranscriptionMode === "fast" ? "fast" : "quiet";
 } catch {
   status.textContent = "无法读取设置。";
 }
 language.disabled = false;
 automatic.disabled = false;
+backgroundMode.disabled = false;
 
 language.addEventListener("change", async () => {
   try {
@@ -29,6 +33,15 @@ automatic.addEventListener("change", async () => {
     status.textContent = "设置已保存。";
   } catch {
     automatic.checked = !automatic.checked;
+    status.textContent = "设置保存失败，请重试。";
+  }
+});
+
+backgroundMode.addEventListener("change", async () => {
+  try {
+    await chrome.storage.local.set({backgroundTranscriptionMode: backgroundMode.value});
+    status.textContent = "后台转录模式已保存，下一个任务生效。";
+  } catch {
     status.textContent = "设置保存失败，请重试。";
   }
 });

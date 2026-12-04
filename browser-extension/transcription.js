@@ -140,9 +140,12 @@
         });
       }
       if (video.site === "bilibili") await audioReferer(media.urls);
+      const {backgroundTranscriptionMode} = queued
+        ? await chrome.storage.local.get("backgroundTranscriptionMode").catch(() => ({})) : {};
       if (task.canceled) return {canceled: true};
       const response = await jobPage("start", {
         id: task.id, tabId, url: video.url, media, language, cacheKeys, queued: Boolean(queued),
+        lowUsage: Boolean(queued) && backgroundTranscriptionMode !== "fast",
       });
       if (response !== true) throw new Error("无法启动本地转录，请稍后重试。");
       return {ok: true};

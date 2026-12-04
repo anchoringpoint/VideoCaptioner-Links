@@ -9,6 +9,7 @@
       h2 { margin: 0 0 8px; font-size: 15px; }
       label { display: block; margin-bottom: 6px; }
       button, select { font: inherit; max-width: 100%; }
+      #background-mode { margin-bottom: 10px; }
       #status { min-height: 1.5em; margin: 8px 0 0; }
     </style>
     <link rel="stylesheet" href="watch-later.css">
@@ -25,6 +26,11 @@
     <section aria-labelledby="automatic-heading">
       <h2 id="automatic-heading">B 站「稍后再看」</h2>
       <label><input type="checkbox" id="automatic" disabled> 自动为没有站内字幕的视频转录</label>
+      <label for="background-mode">后台转录模式</label>
+      <select id="background-mode" disabled>
+        <option value="quiet">低占用（默认）</option>
+        <option value="fast">优先速度</option>
+      </select>
       <details id="vcl-watch-details">
         <summary>查看后台任务</summary>
       </details>

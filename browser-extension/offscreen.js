@@ -110,9 +110,11 @@ function hasSpeechInput(samples) {
   return samples.length > 0 && energy / samples.length > 1e-6;
 }
 
-function infer(worker, samples, language, threads, signal, timeoutMs, onStep) {
+function infer(worker, samples, job, threads, timeoutMs, onStep) {
+  const {signal} = job.controller;
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
+    let timer;
     const end = (result, error) => {
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
@@ -122,10 +124,15 @@ function infer(worker, samples, language, threads, signal, timeoutMs, onStep) {
       else resolve(result);
     };
     const abort = () => end(undefined, signal.reason);
-    const timer = setTimeout(() => end(undefined, new DOMException("单段转录超时。", "TimeoutError")), timeoutMs);
+    const restartTimer = (restMs = 0) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => end(undefined, new DOMException("单段转录超时。", "TimeoutError")), timeoutMs + restMs);
+    };
+    restartTimer();
     signal.addEventListener("abort", abort, {once: true});
     worker.onmessage = ({data}) => {
       if (data.step) {
+        if (job.lowUsage) restartTimer(data.step === "cooling" ? data.waitMs : 0);
         onStep(data.step);
       } else if (data.error) {
         end(undefined, new Error(data.error, {cause: data.loading ? "model" : undefined}));
@@ -136,7 +143,7 @@ function infer(worker, samples, language, threads, signal, timeoutMs, onStep) {
     worker.onerror = event => end(undefined, new Error(event.message || "本地识别进程异常。", {cause: "model"}));
     try {
       const clip = samples.slice();
-      worker.postMessage({samples: clip, language, threads}, [clip.buffer]);
+      worker.postMessage({samples: clip, language: job.language, threads, lowUsage: job.lowUsage}, [clip.buffer]);
     } catch (error) {
       end(undefined, error);
     }
@@ -151,7 +158,7 @@ async function recognize(job, samples) {
   let incomplete = 0;
   let inferenceMs = 0;
   let slowestMs = 0;
-  let threads = 4;
+  let threads = job.lowUsage ? 1 : 4;
   let worker;
 
   function update(completed, step = "recognizing") {
@@ -166,7 +173,7 @@ async function recognize(job, samples) {
     worker ??= new Worker("inference-worker.js", {type: "module"});
     const startedAt = performance.now();
     try {
-      const result = await infer(worker, clip, job.language, threads, signal,
+      const result = await infer(worker, clip, job, threads,
         Math.max(MIN_INFERENCE_TIMEOUT_MS, slowestMs * 4), step => { void update(index, step); });
       slowestMs = Math.max(slowestMs, performance.now() - startedAt);
       return result;
@@ -182,7 +189,7 @@ async function recognize(job, samples) {
       return await process(clip, index);
     } catch (error) {
       if (signal.aborted || error.name !== "TimeoutError") throw error;
-      threads = 2;
+      threads = Math.min(threads, 2);
       void update(index, "recovering");
       const midpoint = Math.ceil(clip.length / 2);
       const first = await process(clip.subarray(0, midpoint), index);
@@ -260,8 +267,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       reply({id, tabId, url, queued, state, cacheKeys, language});
     } else reply(null);
   } else if (message.type === "start" && !active) {
-    const {id, tabId, url, media, language, cacheKeys, queued} = message;
-    active = {id, tabId, url, media, language, cacheKeys, queued, controller: new AbortController()};
+    const {id, tabId, url, media, language, cacheKeys, queued, lowUsage} = message;
+    active = {id, tabId, url, media, language, cacheKeys, queued, lowUsage, controller: new AbortController()};
     void run(active);
     reply(true);
   } else if (active && active.id === message.id && ["cancel", "release"].includes(message.type)) {

@@ -157,7 +157,8 @@
       }
       if (state?.completed !== undefined) {
         const minutes = Math.ceil(state.remainingSeconds / 60);
-        return `识别语音 · ${state.completed}/${state.total} 段${minutes > 0 ? ` · 约剩 ${minutes} 分钟` : ""}`;
+        const step = state.step === "cooling" ? "低占用等待" : "识别语音";
+        return `${step} · ${state.completed}/${state.total} 段${minutes > 0 ? ` · 约剩 ${minutes} 分钟` : ""}`;
       }
       if (state?.step === "decoding") return "正在解码音轨";
       return "正在查找字幕和音轨";
