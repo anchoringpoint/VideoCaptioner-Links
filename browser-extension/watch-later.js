@@ -1,6 +1,4 @@
 (() => {
-  if (location.hostname !== "www.bilibili.com") return;
-
   function element(tag, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -9,17 +7,9 @@
     return node;
   }
 
-  const launch = element("button", "提前转录");
-  launch.id = "vcl-watch-launch";
-  launch.setAttribute("aria-haspopup", "dialog");
-  const dialog = element("dialog");
-  dialog.id = "vcl-watch-dialog";
-  dialog.setAttribute("aria-labelledby", "vcl-watch-heading");
-  const header = element("header");
-  const heading = element("h2", "提前转录");
-  heading.id = "vcl-watch-heading";
-  const close = element("button", "关闭", "vcl-watch-secondary");
-  header.append(heading, close);
+  const details = document.getElementById("vcl-watch-details");
+  const manager = element("div");
+  manager.id = "vcl-watch-manager";
   const tabs = element("nav");
   tabs.setAttribute("aria-label", "提前转录");
   const listButton = element("button", "稍后再看");
@@ -30,14 +20,10 @@
   listMessage.setAttribute("role", "status");
   const list = element("ul");
   const listActions = element("footer");
-  const automaticLabel = element("label", "", "vcl-watch-auto");
-  const automaticBox = element("input");
-  automaticBox.type = "checkbox";
-  automaticLabel.append(automaticBox, document.createTextNode("自动转录"));
   const refresh = element("button", "同步列表", "vcl-watch-secondary");
   const enqueue = element("button", "加入队列");
   enqueue.disabled = true;
-  listActions.append(automaticLabel, refresh, enqueue);
+  listActions.append(refresh, enqueue);
   listPage.append(listMessage, list, listActions);
   const queuePage = element("section");
   const queueMessage = element("p", "后台任务会逐个处理，离开本页后仍会继续。");
@@ -45,7 +31,8 @@
   queueError.setAttribute("role", "status");
   const jobs = element("ul");
   queuePage.append(queueMessage, queueError, jobs);
-  dialog.append(header, tabs, listPage, queuePage);
+  manager.append(tabs, listPage, queuePage);
+  details.append(manager);
 
   let selected = new Map();
   let listRows = new Map();
@@ -81,14 +68,17 @@
   function updateListStatuses() {
     const tasks = new Map(latestQueue.map(task => [task.url, task]));
     for (const [url, {box, detail, duration}] of listRows) {
-      const state = tasks.get(url)?.status;
+      const task = tasks.get(url);
+      const state = task?.status;
       box.hidden = automatic;
-      box.disabled = automatic || state === "running" || (state === "queued" && !tasks.get(url)?.automatic);
+      box.disabled = automatic || state === "running" || (state === "queued" && !task.automatic)
+        || task?.source === "site";
       if (box.disabled) {
         selected.delete(url);
         box.checked = false;
       }
-      detail.textContent = [duration, {queued: "已排队", running: "正在处理", ready: "已保存字幕"}[state]]
+      detail.textContent = [duration, task?.source === "site" ? "使用站内字幕"
+        : {queued: "待检查字幕", running: "正在处理", ready: "已保存转录字幕"}[state]]
         .filter(Boolean).join(" · ");
     }
     updateSelection();
@@ -99,7 +89,7 @@
       listMessage.textContent = sync.message;
     } else if (listLoaded) {
       listMessage.textContent = !listRows.size ? "「稍后再看」列表为空。"
-        : automatic ? "自动转录已开启，列表里的视频会自动排队。"
+        : automatic ? "扩展会自动检查列表内的站内字幕。"
         : "自动转录已关闭，可以勾选视频手动加入队列。";
     }
   }
@@ -107,7 +97,6 @@
   function applyState(state) {
     automatic = state.automatic ?? automatic;
     sync = state.sync ?? sync;
-    automaticBox.checked = automatic;
     renderQueue(state.queue);
     listStatus();
   }
@@ -180,7 +169,7 @@
       return `${task.message} ${when}自动重试。`;
     }
     return {
-      queued: "等待处理", ready: "已保存全文", canceled: task.automatic ? "已暂停，可手动重试" : "已取消",
+      queued: "等待检查站内字幕", ready: "已保存全文", canceled: task.automatic ? "已暂停，可手动重试" : "已取消",
       error: task.message || "处理失败，请重试。",
     }[task.status] ?? "";
   }
@@ -200,6 +189,7 @@
 
   function renderQueue(queue) {
     latestQueue = queue;
+    queue = queue.filter(task => task.source !== "site");
     const ids = new Set(queue.map(task => task.id));
     for (const [id, row] of jobRows) {
       if (!ids.has(id)) {
@@ -240,9 +230,6 @@
         ? (task.automatic ? "暂停" : "取消") : "重试";
       if (row.action.textContent !== actionLabel) row.action.textContent = actionLabel;
     }
-    const pending = queue.filter(task => task.status === "running"
-      || (task.status === "queued" && (automatic || !task.automatic))).length;
-    queueButton.textContent = pending ? `后台任务（${pending}）` : "后台任务";
     queueMessage.textContent = queue.length ? "离开本页后，扩展仍会逐个处理后台任务。" : "还没有后台任务。";
     updateListStatuses();
   }
@@ -251,30 +238,17 @@
     const generation = ++queueRequest;
     try {
       const state = await request("state");
-      if (generation === queueRequest && dialog.open) {
+      if (generation === queueRequest && details.open) {
         applyState(state);
       }
     } catch (error) {
-      if (generation === queueRequest && dialog.open) queueError.textContent = error.message;
+      if (generation === queueRequest && details.open) queueError.textContent = error.message;
     }
   }
 
   refresh.addEventListener("click", loadList);
-  automaticBox.addEventListener("change", async event => {
-    if (!event.isTrusted) return;
-    try {
-      await chrome.storage.local.set({watchLaterAuto: automaticBox.checked});
-      automatic = automaticBox.checked;
-      renderQueue(latestQueue);
-      listStatus();
-    } catch {
-      automaticBox.checked = automatic;
-      listMessage.textContent = "保存设置失败，请重试。";
-    }
-  });
   listButton.addEventListener("click", () => tab("list"));
   queueButton.addEventListener("click", () => tab("queue"));
-  close.addEventListener("click", () => dialog.close());
   enqueue.addEventListener("click", async event => {
     if (!event.isTrusted) return;
     enqueue.disabled = true;
@@ -285,27 +259,12 @@
     }
     updateSelection();
   });
-  launch.addEventListener("click", event => {
-    if (!event.isTrusted) return;
-    tab("list");
-    dialog.showModal();
+  tab("queue");
+  details.addEventListener("toggle", () => {
+    clearInterval(refreshTimer);
+    if (!details.open) return;
     void loadList();
     void loadQueue();
     refreshTimer = setInterval(loadQueue, 2000);
   });
-  dialog.addEventListener("close", () => clearInterval(refreshTimer));
-
-  function place() {
-    if (vclWatchLaterPage(new URL(location.href))) {
-      if (!launch.isConnected) document.body.append(launch, dialog);
-    } else if (launch.isConnected) {
-      if (dialog.open) dialog.close();
-      launch.remove();
-      dialog.remove();
-    }
-  }
-
-  navigation.addEventListener("navigatesuccess", place);
-  window.addEventListener("popstate", place);
-  place();
 })();

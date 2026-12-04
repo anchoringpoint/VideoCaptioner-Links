@@ -111,7 +111,7 @@
       ? transcriptionLanguage : video.site === "bilibili" ? "zh" : "en";
   }
 
-  async function start(tabId, video, queued) {
+  async function start(tabId, video, queued, checkedPart) {
     if (starting) return {busy: true};
     const task = {id: queued?.id ?? crypto.randomUUID(), tabId, url: video.url, canceled: false};
     starting = task;
@@ -120,14 +120,15 @@
       if (await jobStatus()) return {busy: true};
       await showState(tabId, video.url, {phase: "resolving"});
       const language = await languageFor(video);
-      if (queued && await readSavedSubtitle(video.url, language)) return {ready: true};
-      const part = video.site === "bilibili" ? await bilibiliPart(new URL(video.url)) : null;
+      const cached = queued && await readSavedSubtitle(video.url, language);
+      if (cached) return {ready: true, source: cached.source};
+      const part = checkedPart ?? (video.site === "bilibili" ? await bilibiliPart(new URL(video.url)) : null);
       const cacheKeys = part?.cacheKeys ?? [video.url];
-      if (queued) {
-        const subtitles = await readBilibiliSubtitles(part).catch(() => null);
+      if (part && !checkedPart) {
+        const subtitles = await readBilibiliSubtitles(part);
         if (subtitles) {
           await saveSubtitle(cacheKeys, "site", subtitles);
-          return {ready: true};
+          return {ready: true, source: "site"};
         }
       }
       const media = part ? await bilibiliAudio(part) : await youtubeAudio(tabId, video);
@@ -188,6 +189,7 @@
   function updateTask(task, status, message) {
     task.status = status;
     task.message = message ?? "";
+    if (status !== "ready") delete task.source;
     if (status === "error" && task.automatic) {
       const step = Math.min(task.failures ?? 0, retryMinutes.length - 1);
       task.retryAt = Date.now() + retryMinutes[step] * 60_000;
@@ -217,6 +219,7 @@
             || "部分片段识别失败或出现重复，请重试以获取完整字幕。");
         } else {
           updateTask(task, "ready");
+          task.source = job.language;
         }
         await saveQueue(queue);
       } else {
@@ -259,6 +262,7 @@
           return;
         }
         updateTask(item, result.ready ? "ready" : "error", result.error ?? "");
+        if (result.ready) item.source = result.source;
         await saveQueue(queue);
       }
       await chrome.alarms.clear(queueAlarm);
@@ -291,6 +295,29 @@
     }
     return {queued: task && pending(task) && (!task.automatic
       || (watchLaterAuto !== false && watchLaterSync?.ok)) ? task.status : undefined};
+  }
+
+  async function requestSubtitle(tabId, video) {
+    let status = await subtitleStatus(video);
+    if (status.saved) return status;
+    let part;
+    if (video.site === "bilibili") {
+      part = await bilibiliPart(new URL(video.url));
+      const subtitles = await readBilibiliSubtitles(part);
+      if (subtitles) {
+        await saveSubtitle(part.cacheKeys, "site", subtitles)
+          .catch(error => console.warn("VideoCaptioner subtitle cache:", error));
+        return {saved: {...subtitles, source: "site"}};
+      }
+      status = await subtitleStatus(video);
+      if (status.saved) return status;
+    }
+    if (status.queued) return status;
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (videoUrl(tab?.url) !== video.url) return {canceled: true};
+    const result = await start(tabId, video, undefined, part);
+    if (result.busy) return {error: "另一项后台转录正在处理，请稍后重试。"};
+    return result;
   }
 
   function queueItem(entry, automatic = false) {
@@ -387,15 +414,22 @@
           const language = await languageFor({site: "bilibili"});
           for (const entry of items) {
             const previous = entry.urls.map(url => known.get(url)).find(Boolean);
-            const cached = entry.urls.some(url => keys.has(`site:${url}`) || keys.has(`${language}:${url}`));
+            const source = entry.urls.some(url => keys.has(`site:${url}`)) ? "site"
+              : entry.urls.some(url => keys.has(`${language}:${url}`)) ? language : undefined;
             if (!previous) {
               const item = queueItem(entry, true);
-              if (cached) updateTask(item, "ready");
+              if (source) {
+                updateTask(item, "ready");
+                item.source = source;
+              }
               queue.push(item);
             } else {
               previous.urls = entry.urls;
-              if (previous.status === "ready" && !cached) updateTask(previous, "queued");
-              if (cached && ["canceled", "error"].includes(previous.status)) updateTask(previous, "ready");
+              if (previous.status === "ready" && !source) updateTask(previous, "queued");
+              if (source && ["ready", "canceled", "error", "queued"].includes(previous.status)) {
+                updateTask(previous, "ready");
+                previous.source = source;
+              }
               if (previous.status === "error" && !previous.automatic) {
                 previous.automatic = true;
                 updateTask(previous, "queued");
@@ -483,8 +517,7 @@
       cacheSettings(message.type === "vcl-cache-clear").then(reply, error => reply({error: error.message}));
       return true;
     }
-    if (sender.frameId !== 0 || sender.id !== chrome.runtime.id || sender.tab?.id === undefined) return false;
-    if (message?.type?.startsWith("vcl-watch-later-") && vclWatchLaterPage(new URL(sender.url))) {
+    if (sender.id === chrome.runtime.id && sender.url === optionsPage && message?.type?.startsWith("vcl-watch-later-")) {
       const task = {
         "vcl-watch-later-list": syncWatchLater,
         "vcl-watch-later-state": queueSnapshot,
@@ -496,6 +529,7 @@
       task().then(reply, error => reply({error: error.name === "Error" ? error.message : "操作超时，请重试。"}));
       return true;
     }
+    if (sender.frameId !== 0 || sender.id !== chrome.runtime.id || sender.tab?.id === undefined) return false;
     if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status"].includes(message?.type)) {
       return false;
     }
@@ -507,13 +541,10 @@
     }
     if (!video || message.url !== video.url) return false;
     const task = message.type === "vcl-subtitle-status" ? subtitleStatus(video)
-      : message.type === "vcl-transcribe" ? subtitleStatus(video).then(async status => {
-        if (status.saved || status.queued) return status;
-        const result = await start(tabId, video);
-        if (result.busy) return {error: "另一项后台转录正在处理，请稍后重试。"};
-        return result;
-      }) : cancel(tabId, video.url);
-    task.then(reply, () => reply({error: "无法连接后台转录，请重试。"}));
+      : message.type === "vcl-transcribe" ? requestSubtitle(tabId, video) : cancel(tabId, video.url);
+    task.then(reply, error => reply({
+      error: error.name === "Error" ? error.message : "读取站内字幕超时或失败，请重试。",
+    }));
     return true;
   });
 

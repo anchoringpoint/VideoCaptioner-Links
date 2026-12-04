@@ -4,14 +4,16 @@
     <meta charset="utf-8">
     <title>VideoCaptioner Links 扩展选项</title>
     <style>
-      body { min-width: 260px; max-width: 440px; margin: 16px; font: 14px/1.5 system-ui, sans-serif; }
-      section { border-top: 1px solid #dbe8df; margin-top: 16px; padding-top: 12px; }
+      body { max-width: 600px; margin: 24px auto; padding: 0 16px; font: 14px/1.5 system-ui, sans-serif; }
+      body > section { border-top: 1px solid #dbe8df; margin-top: 16px; padding-top: 12px; }
       h2 { margin: 0 0 8px; font-size: 15px; }
       label { display: block; margin-bottom: 6px; }
       button, select { font: inherit; max-width: 100%; }
       #status { min-height: 1.5em; margin: 8px 0 0; }
     </style>
+    <link rel="stylesheet" href="watch-later.css">
     <script src="options.js" type="module"></script>
+    <script src="watch-later.js" defer></script>
   </head>
   <body>
     <label for="language">本地转录语言</label>
@@ -22,7 +24,10 @@
     </select>
     <section aria-labelledby="automatic-heading">
       <h2 id="automatic-heading">B 站「稍后再看」</h2>
-      <label><input type="checkbox" id="automatic" disabled> 自动排队转录列表中的视频</label>
+      <label><input type="checkbox" id="automatic" disabled> 自动为没有站内字幕的视频转录</label>
+      <details id="vcl-watch-details">
+        <summary>查看后台任务</summary>
+      </details>
     </section>
     <section aria-labelledby="storage-heading">
       <h2 id="storage-heading">字幕缓存</h2>

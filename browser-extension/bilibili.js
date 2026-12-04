@@ -24,6 +24,7 @@ function subtitleUrl(value) {
   if (!value) return null;
   try {
     const url = new URL(value, "https://www.bilibili.com");
+    if (url.protocol === "http:") url.protocol = "https:";
     if (url.protocol === "https:" && !url.username && !url.password
         && url.hostname.endsWith(".hdslb.com")) {
       return url;
@@ -93,14 +94,17 @@ async function bilibiliAudio(part) {
 
 async function readBilibiliSubtitles({query, cid, title, description, video, pageNumber}) {
   // The public view data describes the first part. Other parts need their own track list.
-  let track = pageNumber === 1 ? pickSubtitle(video.subtitle?.list) : undefined;
+  const publicTracks = pageNumber === 1 ? video.subtitle?.list : undefined;
+  let track = pickSubtitle(publicTracks);
   if (!track) {
     const player = await apiData("/x/player/wbi/v2", {...query, cid}, "include");
-    track = pickSubtitle(player.subtitle?.subtitles);
+    const tracks = player.subtitle?.subtitles;
+    track = pickSubtitle(tracks);
     if (!track) {
-      throw new Error(player.need_login_subtitle
-        ? "B 站要求登录后才能读取部分字幕。请登录后重试。"
-        : "当前视频没有可用的站内字幕。");
+      if (player.need_login_subtitle) throw new Error("请先登录 B 站，再读取站内字幕。");
+      if (!Array.isArray(tracks)) throw new Error("暂时无法确认当前分 P 是否有站内字幕，请重试。");
+      if (tracks.length || publicTracks?.length) throw new Error("B 站提供了字幕轨，但字幕暂时无法读取，请重试。");
+      return null;
     }
   }
 
@@ -146,16 +150,3 @@ async function readWatchLater() {
   }
   return [...entries.values()];
 }
-
-chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (message?.type !== "videocaptioner:read-bilibili") return false;
-  // Use Chrome's sender URL, never a fetch URL supplied by page content.
-  if (!sender.url || sender.frameId !== 0) return false;
-  const page = vclVideoPage(sender.url);
-  if (page?.site !== "bilibili") return false;
-  bilibiliPart(new URL(page.url)).then(readBilibiliSubtitles).then(
-    video => reply({video}),
-    error => reply({error: error.name === "Error" ? error.message : "读取 B 站字幕超时或失败。"}),
-  );
-  return true;
-});

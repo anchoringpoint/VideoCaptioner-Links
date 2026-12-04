@@ -1,6 +1,5 @@
 (() => {
   const LABEL = "复制字幕给 AI";
-  const TRANSCRIBE = "后台下载并转录";
   const root = document.createElement("div");
   root.id = "vcl-copy-control";
   const copy = document.createElement("button");
@@ -30,7 +29,6 @@
   let offerTranscription = false;
   let jobPhase;
   let recordedText;
-  let recordedSource;
   let resultWarning;
   let scheduled = false;
   let playerAnchor;
@@ -40,25 +38,21 @@
     return vclVideoPage(location.href);
   }
 
-  function setCopyLabel() {
-    copy.textContent = recordedText
-      ? (recordedSource === "site" ? LABEL : "复制转录字幕给 AI")
-      : offerTranscription ? TRANSCRIBE : LABEL;
+  function rememberSubtitle(result) {
+    const fallback = currentMetadata();
+    recordedText = formatVideo({
+      title: result.title || fallback.title, description: result.description || fallback.description,
+      transcript: result.transcript,
+    });
   }
 
-  function applyLocalStatus(result) {
-    if (result?.saved) {
-      showJob({phase: "ready", ...result.saved, cached: true});
-      return true;
+  async function copyRecorded() {
+    try {
+      await navigator.clipboard.writeText(recordedText);
+      status.textContent = resultWarning ? `已复制部分字幕。 ${resultWarning}` : "已复制，可粘贴到 AI Chat。";
+    } catch {
+      status.textContent = "请让视频标签页保持在前台，然后重试。";
     }
-    if (result?.queued) {
-      showJob({phase: "queued", running: result.queued === "running"});
-      return true;
-    }
-    if (jobPhase === "queued") {
-      showJob({phase: "error", message: "后台任务已结束，可在「提前转录」查看结果或重试。"});
-    }
-    return false;
   }
 
   async function loadLocalSubtitle(video, invalidate = false) {
@@ -66,14 +60,19 @@
     if (video.key !== displayedKey || video.key !== currentVideo()?.key
       || activeRequest || (copy.disabled && jobPhase !== "queued")) return;
     if (result && !result.error) {
-      if (invalidate && !result.saved && recordedText) {
+      if (result.saved) {
+        if (jobPhase === "queued") showJob({phase: "ready", ...result.saved});
+        else {
+          rememberSubtitle(result.saved);
+          resultWarning = undefined;
+        }
+      } else if (invalidate && recordedText) {
         recordedText = undefined;
-        recordedSource = undefined;
         resultWarning = undefined;
         status.textContent = "";
-        setCopyLabel();
+      } else if (jobPhase === "queued" && !result.queued) {
+        showJob({phase: "error", message: "后台任务未完成，可重试或在扩展选项查看详情。"});
       }
-      applyLocalStatus(result);
     }
   }
 
@@ -87,11 +86,10 @@
       offerTranscription = false;
       copy.disabled = false;
       copy.textContent = LABEL;
-      copyLink.hidden = !video?.watchLater;
+      copyLink.hidden = true;
       cancel.hidden = true;
       jobPhase = undefined;
       recordedText = undefined;
-      recordedSource = undefined;
       resultWarning = undefined;
       status.textContent = "";
       metrics.textContent = "";
@@ -107,10 +105,8 @@
       if (anchor) playerResize.observe(anchor);
       playerAnchor = anchor;
     }
-    if (video) {
-      if (video.watchLater && !copy.disabled) copyLink.hidden = false;
-      placeControls(anchor);
-    } else root.remove();
+    if (video) placeControls(anchor);
+    else root.remove();
   }
 
   function placeControls(anchor) {
@@ -264,29 +260,23 @@
 
   function showJob(message) {
     jobPhase = message.phase;
-    if (jobPhase === "ready") {
-      recordedSource = message.source;
-      const fallback = currentMetadata();
-      recordedText = formatVideo({
-        title: message.title || fallback.title, description: message.description || fallback.description,
-        transcript: message.transcript,
-      });
-    }
+    if (jobPhase === "ready") rememberSubtitle(message);
     const foreground = ["resolving", "downloading", "processing"].includes(jobPhase);
-    copy.disabled = foreground || jobPhase === "queued";
-    setCopyLabel();
+    copy.disabled = foreground || jobPhase === "checking" || jobPhase === "queued";
+    copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
     cancel.hidden = !foreground;
-    copyLink.hidden = foreground || (!currentVideo()?.watchLater && !offerTranscription);
+    copyLink.hidden = !["error", "canceled"].includes(jobPhase);
     resultWarning = [
       message.failed ? `${message.failed} 段转录失败。` : "",
       message.incomplete ? `${message.incomplete} 段识别出现重复，可能漏句。` : "",
     ].filter(Boolean).join(" ");
     const text = {
+      checking: "",
       resolving: "正在查找可下载的音轨…",
       downloading: "正在后台下载音轨…",
       queued: message.running ? "正在后台提前转录，完成后可复制全文。" : "已加入后台转录队列。",
       ready: resultWarning ? `${resultWarning} 已识别的字幕仍可复制。`
-        : message.storageWarning || (message.cached ? "字幕已保存在本机，可直接复制。" : "本地转录完成，可复制给 AI Chat。"),
+        : message.storageWarning || "字幕已就绪，可点击复制。",
       canceled: "已取消本地转录。",
       error: message.message,
     }[jobPhase] ?? "";
@@ -322,15 +312,19 @@
     }
   });
 
-  async function startTranscription(video) {
+  async function startTranscription(video, copySaved = false) {
     offerTranscription = true;
-    showJob({phase: "resolving"});
+    showJob({phase: video.site === "bilibili" ? "checking" : "resolving"});
     const result = await chrome.runtime.sendMessage({type: "vcl-transcribe", url: video.url})
       .catch(() => ({error: "无法连接后台转录，请重试。"}));
     if (currentVideo()?.key === video.key && jobPhase !== "canceled" && !result?.ok && !result?.canceled) {
-      if (!applyLocalStatus(result)) {
-        showJob({phase: "error", message: result?.error ?? "无法启动后台转录，请重试。"});
-      }
+      if (result?.saved) {
+        showJob({phase: "ready", ...result.saved});
+        if (copySaved) await copyRecorded();
+      } else if (result?.queued) {
+        showJob({phase: "queued", running: result.queued === "running"});
+        void loadLocalSubtitle(video);
+      } else showJob({phase: "error", message: result?.error ?? "无法获取字幕，请重试。"});
     }
   }
 
@@ -344,14 +338,11 @@
     const video = currentVideo();
     if (!video || copy.disabled) return;
     if (recordedText) {
-      try {
-        await navigator.clipboard.writeText(recordedText);
-        status.textContent = resultWarning
-          ? `已复制部分字幕。 ${resultWarning}`
-          : "已复制转录字幕，可粘贴到 AI Chat。";
-      } catch {
-        status.textContent = "请让视频标签页保持在前台，然后重试。";
-      }
+      await copyRecorded();
+      return;
+    }
+    if (video.site === "bilibili") {
+      await startTranscription(video, true);
       return;
     }
     if (offerTranscription) {
@@ -362,29 +353,10 @@
     activeRequest = request;
     copy.disabled = true;
     copy.textContent = "正在读取字幕…";
-    copyLink.hidden = !video.watchLater;
+    copyLink.hidden = true;
     status.textContent = "";
     try {
-      let result;
-      if (video.site === "youtube") {
-        result = await readYouTube(video, request.signal);
-      } else {
-        const local = await chrome.runtime.sendMessage({type: "vcl-subtitle-status", url: video.url}).catch(() => null);
-        if (request.signal.aborted || currentVideo()?.key !== video.key) return;
-        if (local?.queued) {
-          activeRequest = undefined;
-          applyLocalStatus(local);
-          return;
-        }
-        if (local?.saved) {
-          applyLocalStatus(local);
-          result = local.saved;
-        } else {
-          const response = await chrome.runtime.sendMessage({type: "videocaptioner:read-bilibili"});
-          if (response?.error) throw new Error(response.error);
-          result = response?.video;
-        }
-      }
+      const result = await readYouTube(video, request.signal);
       if (request.signal.aborted || currentVideo()?.key !== video.key) return;
       if (!result?.transcript) throw new Error("未读取到可复制的字幕。");
       await navigator.clipboard.writeText(formatVideo(result));
@@ -403,7 +375,7 @@
       if (activeRequest === request) {
         activeRequest = undefined;
         copy.disabled = false;
-        setCopyLabel();
+        copy.textContent = LABEL;
       }
     }
   });

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VideoCaptioner Links · 复制字幕给 AI",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "minimum_chrome_version": "116",
   "description": "复制视频标题、简介和字幕，可在后台下载音轨并用本地 Whisper 转录。",
   "permissions": ["alarms", "clipboardWrite", "offscreen", "storage", "scripting", "webRequest", "declarativeNetRequestWithHostAccess"],
@@ -11,8 +11,8 @@
     "https://www.youtube.com/*", "https://*.googlevideo.com/*"
   ],
   "background": {"service_worker": "bilibili.js"},
-  "action": {"default_title": "后台下载并转录当前视频 · VideoCaptioner Links"},
-  "options_ui": {"page": "options.html", "open_in_tab": false},
+  "action": {"default_title": "获取当前视频字幕 · VideoCaptioner Links"},
+  "options_ui": {"page": "options.html", "open_in_tab": true},
   "cross_origin_embedder_policy": {"value": "require-corp"},
   "cross_origin_opener_policy": {"value": "same-origin"},
   "content_security_policy": {
@@ -21,8 +21,8 @@
   "content_scripts": [
     {
       "matches": ["https://www.bilibili.com/*", "https://www.youtube.com/*"],
-      "js": ["video-page.js", "content.js", "watch-later.js"],
-      "css": ["content.css", "watch-later.css"],
+      "js": ["video-page.js", "content.js"],
+      "css": ["content.css"],
       "run_at": "document_idle"
     }
   ]

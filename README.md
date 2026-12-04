@@ -18,9 +18,9 @@
 
 ## Chrome 和 Edge 扩展
 
-[下载 Chrome 和 Edge 扩展 v0.5.0](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.0)
+[下载 Chrome 和 Edge 扩展 v0.5.1](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.1)
 
-在 B 站或 YouTube 播放页，可以一键复制视频标题、简介和字幕。加入 B 站「稍后再看」的视频会自动排队，处理完成后打开原视频即可复制全文。移出列表的字幕还会在本机保留 30 天。[浏览器扩展安装和用法](browser-extension/README.md)
+在 B 站或 YouTube 播放页，可以一键复制视频标题、简介和字幕。加入 B 站「稍后再看」后，扩展会在后台检查站内字幕，确认没有字幕才转录。移出列表的字幕还会在本机保留 30 天。[浏览器扩展安装和用法](browser-extension/README.md)
 
 ## 从源码运行
 
