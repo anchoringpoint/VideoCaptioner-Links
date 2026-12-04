@@ -553,9 +553,7 @@
     else if (change.url) void cancel(tabId, videoUrl(change.url), true).catch(() => {});
   });
   chrome.tabs.onRemoved.addListener(tabId => { void cancel(tabId, null, true).catch(() => {}); });
-  chrome.action.onClicked.addListener(tab => {
-    if (tab.id !== undefined) {
-      chrome.tabs.sendMessage(tab.id, {type: "vcl-start-from-toolbar"}, {frameId: 0}).catch(() => {});
-    }
+  chrome.action.onClicked.addListener(() => {
+    void chrome.runtime.openOptionsPage().catch(error => console.warn("VideoCaptioner options:", error));
   });
 })();

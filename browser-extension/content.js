@@ -296,8 +296,6 @@
     if (!video) return;
     if (message?.type === "vcl-transcription-state" && message.url === video.url) {
       showJob(message);
-    } else if (message?.type === "vcl-start-from-toolbar" && !copy.disabled && !recordedText) {
-      void startTranscription(video);
     }
   });
 
