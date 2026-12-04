@@ -55,7 +55,7 @@ VideoCaptioner 支持多种 LLM 服务商，你可以根据自己的需求选择
 
    登录后，在 [设置页面](https://cloud.siliconflow.cn/account/ak) 获取 API Key
 
-   ![获取API Key](https://h1.appinn.me/file/get_api.png)
+   ![获取API Key](../public/get_api.png)
 
 3. **在 VideoCaptioner 中配置**
 
@@ -66,7 +66,7 @@ VideoCaptioner 支持多种 LLM 服务商，你可以根据自己的需求选择
    - 点击 **"检查连接"** 测试配置
    - **模型选择**: 推荐 `Qwen/Qwen2.5-72B-Instruct` 或 `deepseek-ai/DeepSeek-V3`
 
-   ![配置示例](/api-setting.png)
+   ![配置示例](../public/api-setting.png)
 
 4. **配置线程数**
 
@@ -136,7 +136,7 @@ VideoCaptioner 支持多种 LLM 服务商，你可以根据自己的需求选择
    - **API Key**: 你获取的 API Key
    - 点击 **"检查连接"** 测试
 
-   ![中转站配置](/api-setting-2.png)
+   ![中转站配置](../public/api-setting-2.png)
 
 4. **模型选择建议**
 

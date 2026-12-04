@@ -30,10 +30,8 @@ cookies.txt
 .coverage
 htmlcov/
 
-# Node.js (docs site)
+# Node.js
 node_modules/
-docs/.vitepress/cache/
-docs/.vitepress/dist/
 
 # Project-specific
 /resource/bin/

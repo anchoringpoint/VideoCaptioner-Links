@@ -41,7 +41,7 @@ uv run ruff check --select I --fix .
 ---
 
 相关文档：
-- [架构设计](/dev/architecture)
-- [API 文档](/dev/api)
+- [架构设计](architecture.md)
+- [API 文档](api.md)
 
 更多信息请参考 [GitHub Issues](https://github.com/WEIFENG2333/VideoCaptioner/issues)。

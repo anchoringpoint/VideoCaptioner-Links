@@ -33,7 +33,7 @@ VideoCaptioner 使用 LLM 提供以下核心功能：
 
 访问 [SiliconCloud 设置页面](https://cloud.siliconflow.cn/account/ak) 获取 API Key
 
-![获取 API Key](https://h1.appinn.me/file/1731487405884_get_api.png)
+![获取 API Key](../public/get_api.png)
 
 #### 2. 在软件中配置
 
@@ -47,7 +47,7 @@ VideoCaptioner 使用 LLM 提供以下核心功能：
 | **API Key**      | 粘贴你从 SiliconCloud 获取的密钥 |
 | **模型**         | 推荐 `deepseek-ai/DeepSeek-V3`   |
 
-![SiliconCloud 配置示例](https://h1.appinn.me/file/1731487405884_api-setting.png)
+![SiliconCloud 配置示例](../public/api-setting.png)
 
 #### 3. 验证连接
 
@@ -92,7 +92,7 @@ SiliconCloud 对并发请求有限制，建议将 **线程数** 设置为 **5 �
 | **API Key**      | 粘贴你获取的密钥                   |
 | **模型**         | 见下方推荐                         |
 
-![中转站配置示例](https://h1.appinn.me/file/1731487405884_api-setting-2.png)
+![中转站配置示例](../public/api-setting-2.png)
 
 #### 4. 模型选择建议
 
@@ -170,5 +170,5 @@ SiliconCloud 对并发请求有限制，建议将 **线程数** 设置为 **5 �
 配置完成后，你可以：
 
 - 查看 [快速开始指南](./getting-started.md) 处理你的第一个视频
-- 了解 [字幕优化功能](./subtitle-optimization.md)
-- 探索 [批量处理功能](./batch-processing.md)
+- 了解 [字幕优化命令](../cli.md)
+- 探索 [批量处理功能](../en/guide/batch-processing.md)

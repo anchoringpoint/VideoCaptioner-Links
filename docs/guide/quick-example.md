@@ -30,7 +30,7 @@ graph LR
 
 ### 转录设置
 
-![开始转录](https://h1.appinn.me/file/1731487405884_test_zl.png)
+![开始转录](../public/test_zl.png)
 
 | 配置项       | 选择                    |
 | ------------ | ----------------------- |
@@ -223,15 +223,15 @@ VideoCaptioner 使用**反思翻译**技术，每句字幕都经过两次优化�
 
 #### 效果图 1：Hero Section
 
-![合成效果 1](https://h1.appinn.me/file/1731487405884_test_ted1.png)
+![合成效果 1](../public/test_ted1.png)
 
 #### 效果图 2：中段内容
 
-![合成效果 2](https://h1.appinn.me/file/1731487405884_test_ted2.png)
+![合成效果 2](../public/test_ted2.png)
 
 #### 效果图 3：结尾部分
 
-![合成效果 3](https://h1.appinn.me/file/1731487405884_test_ted3.png)
+![合成效果 3](../public/test_ted3.png)
 
 :::tip 字幕特点
 
@@ -246,7 +246,7 @@ VideoCaptioner 使用**反思翻译**技术，每句字幕都经过两次优化�
 
 处理完成后，可以在 LLM 服务商后台查看调用情况：
 
-![成本统计](https://h1.appinn.me/file/1731487405884_test_spend.png)
+![成本统计](../public/test_spend.png)
 
 ### 费用明细
 
@@ -323,9 +323,9 @@ VideoCaptioner 使用**反思翻译**技术，每句字幕都经过两次优化�
 
 掌握了基本流程后，你可以：
 
-- 🎨 [自定义字幕样式](./subtitle-style.md) - 打造独特风格
-- ⚙️ [调整高级参数](./advanced-settings.md) - 进一步提升质量
-- 🚀 [批量处理视频](./batch-processing.md) - 提高工作效率
+- 🎨 [自定义字幕样式](../en/guide/subtitle-style.md)
+- ⚙️ [配置指南](configuration.md)
+- 🚀 [批量处理视频](../en/guide/batch-processing.md)
 - 📖 [查看完整文档](./getting-started.md) - 了解所有功能
 
 ---

@@ -6,7 +6,7 @@
 
 ### Q: 如何安装依赖？
 
-A: 参考[快速开始](/guide/getting-started)中的安装步骤。
+A: 参考[快速开始](getting-started.md)中的安装步骤。
 
 ## 使用问题
 

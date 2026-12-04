@@ -23,4 +23,4 @@
 ---
 
 相关文档：
-- [快速开始](/guide/getting-started)
+- [快速开始](../guide/getting-started.md)

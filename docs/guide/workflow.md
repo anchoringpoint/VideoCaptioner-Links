@@ -15,5 +15,5 @@
 ---
 
 相关文档：
-- [快速开始](/guide/getting-started)
-- [配置指南](/guide/configuration)
+- [快速开始](getting-started.md)
+- [配置指南](configuration.md)

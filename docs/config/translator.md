@@ -22,5 +22,5 @@
 ---
 
 相关文档：
-- [LLM 配置](/config/llm)
-- [快速开始](/guide/getting-started)
+- [LLM 配置](llm.md)
+- [快速开始](../guide/getting-started.md)

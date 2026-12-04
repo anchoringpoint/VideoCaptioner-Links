@@ -13,6 +13,6 @@
 ---
 
 更多配置细节，请参考：
-- [LLM 配置](/config/llm)
-- [ASR 配置](/config/asr)
-- [翻译配置](/config/translator)
+- [LLM 配置](../config/llm.md)
+- [ASR 配置](../config/asr.md)
+- [翻译配置](../config/translator.md)

@@ -259,6 +259,6 @@ A: 可以，但通常不推荐。本地 ASR（如 FasterWhisper）通常足够�
 
 ## 相关文档
 
-- [ChunkMerger 使用指南](./CHUNK_MERGER_USAGE.md)
-- [ASR 模块开发指南](./README.md)
-- [测试指南](../../tests/test_asr/TEST_GUIDE.md)
+- [ChunkMerger 使用指南](asr-chunk-merger.md)
+- [ASR 模块源码](../../videocaptioner/core/asr/)
+- [测试指南](../../tests/test_asr/README.md)

@@ -38,5 +38,5 @@ PyQt5 用户界面模块。
 ---
 
 相关文档：
-- [API 文档](/dev/api)
-- [贡献指南](/dev/contributing)
+- [API 文档](api.md)
+- [贡献指南](contributing.md)
