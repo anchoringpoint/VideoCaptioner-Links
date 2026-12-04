@@ -1,6 +1,6 @@
 # VideoCaptioner Links 浏览器扩展
 
-[下载 Chrome / Edge 扩展 v0.5.7](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.7) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.6/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
+[下载 Chrome / Edge 扩展 v0.5.8](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.8) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.6/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
 
 在 B 站或 YouTube 视频页，点击播放器左侧的「复制字幕给 AI」。左侧空间不足时，按钮会放在播放器下方靠左。复制内容包含视频标题、可获取的简介和字幕，最后一行是「用简体中文回答」。
 
@@ -12,7 +12,7 @@ VideoCaptioner Links 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIF
 
 ## 提前转录「稍后再看」
 
-1. 登录 B 站。扩展默认在后台同步「稍后再看」，新加入的视频优先检查。扩展逐个分 P 检查站内字幕，确认没有字幕才下载音轨进行本地转录。
+1. 登录 B 站。扩展默认开启「稍后再看」自动转录，新加入的视频优先检查。扩展逐个分 P 检查站内字幕，确认没有字幕才下载音轨进行本地转录。主动关闭自动转录后，更新和重新加载会保留这个设置。
 2. 平时直接使用播放页的复制按钮。需要管理队列时，点击浏览器工具栏里的扩展图标，打开选项页并展开「查看后台任务」。可以查看进度、暂停或重试，也可以关闭自动转录后手动选择要检查的视频。
 3. 显示「已保存全文」后，打开原视频，点击播放器旁的复制按钮。复制内容包含视频标题、可获取的简介和全文。
 

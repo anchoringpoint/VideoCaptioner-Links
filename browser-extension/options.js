@@ -1,22 +1,45 @@
 const language = document.getElementById("language");
 const automatic = document.getElementById("automatic");
+const automaticStatus = document.getElementById("automatic-status");
 const backgroundMode = document.getElementById("background-mode");
 const cacheSummary = document.getElementById("cache-summary");
 const clearCache = document.getElementById("clear-cache");
 const reloadExtension = document.getElementById("reload-extension");
 const status = document.getElementById("status");
 
+let savedAutomatic;
+let savingAutomatic = false;
+let automaticRevision = 0;
+
+function showSavedAutomatic(value) {
+  savedAutomatic = value !== false;
+  automatic.checked = savedAutomatic;
+  automatic.indeterminate = false;
+  automatic.disabled = savingAutomatic;
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes.watchLaterAuto) return;
+  automaticRevision++;
+  automaticStatus.textContent = "";
+  showSavedAutomatic(changes.watchLaterAuto.newValue);
+});
+
+const initialAutomaticRevision = automaticRevision;
 try {
   const {transcriptionLanguage, watchLaterAuto, backgroundTranscriptionMode} =
     await chrome.storage.local.get(["transcriptionLanguage", "watchLaterAuto", "backgroundTranscriptionMode"]);
   if (["zh", "en"].includes(transcriptionLanguage)) language.value = transcriptionLanguage;
-  automatic.checked = watchLaterAuto !== false;
+  if (initialAutomaticRevision === automaticRevision) showSavedAutomatic(watchLaterAuto);
   backgroundMode.value = backgroundTranscriptionMode === "fast" ? "fast" : "quiet";
 } catch {
   status.textContent = "无法读取设置。";
+  if (savedAutomatic === undefined) {
+    automatic.indeterminate = true;
+    automaticStatus.textContent = "无法确认自动转录设置，请刷新选项页。";
+  }
 }
 language.disabled = false;
-automatic.disabled = false;
 backgroundMode.disabled = false;
 
 language.addEventListener("change", async () => {
@@ -29,12 +52,22 @@ language.addEventListener("change", async () => {
 });
 
 automatic.addEventListener("change", async () => {
+  if (savingAutomatic || savedAutomatic === undefined) return;
+  const checked = automatic.checked;
+  const revision = automaticRevision;
+  savingAutomatic = true;
+  automatic.disabled = true;
+  automaticStatus.textContent = "";
   try {
-    await chrome.storage.local.set({watchLaterAuto: automatic.checked});
-    status.textContent = "设置已保存。";
+    await chrome.storage.local.set({watchLaterAuto: checked});
+    if (revision === automaticRevision) showSavedAutomatic(checked);
+    automaticStatus.textContent = savedAutomatic ? "自动转录已开启。" : "自动转录已关闭。";
   } catch {
-    automatic.checked = !automatic.checked;
-    status.textContent = "设置保存失败，请重试。";
+    automatic.checked = savedAutomatic;
+    automaticStatus.textContent = "设置保存失败，请重试。";
+  } finally {
+    savingAutomatic = false;
+    automatic.disabled = false;
   }
 });
 
