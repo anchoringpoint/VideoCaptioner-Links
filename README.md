@@ -9,9 +9,9 @@
 点击播放页的「复制字幕给 AI」，一起复制标题、可获取的简介和字幕，末尾默认附上「用简体中文回答」，可在扩展选项选择其他回答语言。B 站「稍后再看」会在后台从新到旧检查，确认没有站内字幕才在本机转录。主动点击播放页按钮时，当前视频优先处理。
 
 - 首次安装，解压扩展 ZIP 后，在浏览器扩展管理页开启开发者模式，加载包含 `manifest.json` 的目录。
-- Windows 上更新，使用下载页提供的 ZIP 更新工具覆盖原安装目录，保留字幕缓存。
+- Windows 上更新，可用下载页提供的 ZIP 更新工具，也可用[开源 PowerShell 脚本](scripts/update_browser_extension.ps1)下载新版并覆盖原安装目录，保留字幕缓存。
 
-[扩展功能与安装指南](browser-extension/README.md) · [扩展更新记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.9)
+[扩展功能与安装指南](browser-extension/README.md) · [开发者更新方式](browser-extension/README.md#开发者更新方式) · [扩展更新记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.9)
 
 ## Windows 桌面版
 

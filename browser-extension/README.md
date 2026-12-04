@@ -53,7 +53,26 @@ Edge 可以在 `edge://extensions/` 中用同样的方法加载。
 
 Windows 上运行「Windows ZIP 更新工具」，选择新版 ZIP。工具会覆盖原扩展目录，沿用原来的扩展条目和字幕缓存。已运行 v0.5.6 或更新版本时，扩展会自动重新加载。从 v0.5.5 或更早版本升级时，在扩展管理页找到原条目，点一次「重新加载」。
 
-手动更新时，可以把 ZIP 解压到原扩展目录，再对原条目点「重新加载」。两种方式更新后都需要刷新已打开的视频页。
+手动更新时，可以把 ZIP 解压到原扩展目录，再对原条目点「重新加载」。更新后刷新已打开的视频页。
+
+### 开发者更新方式
+
+**PowerShell 脚本**适合已从 ZIP 安装的用户。下载脚本，运行时填之前加载的目录，也就是现有 `manifest.json` 所在目录。
+
+```powershell
+.\VideoCaptioner-Links-Update-Windows.ps1 -ExtensionDir "D:\扩展\VideoCaptioner-Links"
+```
+
+脚本从 GitHub 下载最新稳定版扩展 ZIP，检查 SHA-256，在原路径换上新版，并在旁边备份旧目录。完成后在 `edge://extensions` 或 `chrome://extensions` 对原条目点「重新加载」，再刷新视频页。也可以从 Git 检出的仓库在 PowerShell 中运行 `scripts\update_browser_extension.ps1`。
+
+[脚本下载](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Links-Update-Windows.ps1) · [查看脚本源码](../scripts/update_browser_extension.ps1)
+
+**Git 更新**适合直接使用源码构建的用户，也适用于 PowerShell 执行策略限制脚本的环境。在仓库根目录运行下面两条命令。首次构建后加载 `build/browser-extension`，以后在同一仓库构建并重新加载原条目即可复用缓存。
+
+```powershell
+git pull --ff-only
+python scripts/build_browser_extension.py
+```
 
 ## 字幕来源
 
