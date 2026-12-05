@@ -41,3 +41,7 @@ uv run videocaptioner
 [文档索引](docs/README.md) · [CLI 命令](docs/cli.md) · [LLM 配置](docs/config/llm.md) · [桌面版打包](docs/guide/desktop-release.md) · [Claude Code Skill](skills/SKILL.md)
 
 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)，采用 [GPL-3.0](LICENSE) 许可证。[第三方组件及来源说明](docs/third-party-notices.txt)
+
+## 致谢 / 友链
+
+感谢 [LINUX DO](https://linux.do/) 社区的支持与交流。
