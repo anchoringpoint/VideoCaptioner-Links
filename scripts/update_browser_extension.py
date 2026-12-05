@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tkinter as tk
+import webbrowser
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
@@ -20,6 +21,11 @@ UPDATE_MARKER = "local-update.json"
 BROWSERS = {"Edge": "Microsoft/Edge", "Chrome": "Google/Chrome"}
 MAX_PACKAGE_BYTES = 512 * 1024 * 1024
 REQUIRED_FILES = {"manifest.json", "bilibili.js", "content.js", "options.html", "offscreen.html"}
+RELEASES_URL = "https://github.com/anchoringpoint/VideoCaptioner-Links/releases"
+SCRIPT_GUIDE_URL = (
+    "https://github.com/anchoringpoint/VideoCaptioner-Links/blob/main/browser-extension/README.md"
+    "#开发者更新方式"
+)
 
 
 @dataclass(frozen=True)
@@ -193,15 +199,49 @@ def choose_installation(root: tk.Tk, installs: list[Installation]) -> Installati
     return selected[0] if selected else None
 
 
+def choose_zip(root: tk.Tk) -> str:
+    dialog = tk.Toplevel(root)
+    dialog.title("VideoCaptioner Links ZIP 更新工具")
+    dialog.resizable(False, False)
+    frame = ttk.Frame(dialog, padding=18)
+    frame.grid()
+    ttk.Label(frame, text="更新已安装的 Chrome 或 Edge 扩展").grid(sticky="w")
+    instructions = (
+        "1. 从 GitHub 下载最新版浏览器扩展 ZIP，保留 ZIP 原样。\n"
+        "2. 选择新版 ZIP。如果检测到多份安装，选平时使用的那项。\n"
+        "3. 更新完成后按提示重新加载扩展，再刷新视频页。\n\n"
+        "更新会覆盖原扩展目录，保留设置和字幕缓存。"
+    )
+    ttk.Label(frame, text=instructions, wraplength=440, justify="left").grid(sticky="w", pady=(10, 14))
+    links = ttk.Frame(frame)
+    links.grid(sticky="w", pady=(0, 16))
+    ttk.Button(links, text="下载新版 ZIP", command=lambda: webbrowser.open(RELEASES_URL)).pack(
+        side="left", padx=(0, 8)
+    )
+    ttk.Button(links, text="PowerShell 脚本与说明",
+               command=lambda: webbrowser.open(SCRIPT_GUIDE_URL)).pack(side="left")
+    selected = ""
+
+    def select():
+        nonlocal selected
+        selected = filedialog.askopenfilename(
+            parent=dialog, title="选择新版 VideoCaptioner Links ZIP", filetypes=[("扩展 ZIP", "*.zip")]
+        )
+        if selected:
+            dialog.destroy()
+
+    ttk.Button(frame, text="选择新版 ZIP…", command=select).grid(sticky="e")
+    root.wait_window(dialog)
+    return selected
+
+
 def main() -> None:
     root = tk.Tk()
     root.withdraw()
     local_app_data = Path(os.environ["LOCALAPPDATA"])
     title = "VideoCaptioner Links ZIP 更新"
     try:
-        path = sys.argv[1] if len(sys.argv) > 1 else filedialog.askopenfilename(
-            parent=root, title="选择新版 VideoCaptioner Links ZIP", filetypes=[("扩展 ZIP", "*.zip")]
-        )
+        path = sys.argv[1] if len(sys.argv) > 1 else choose_zip(root)
         if not path:
             return
         installs = find_installations(local_app_data)

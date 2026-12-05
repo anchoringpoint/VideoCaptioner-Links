@@ -366,9 +366,9 @@
     } else if (result?.priority) {
       if (["checking", "resolving"].includes(jobPhase)) showJob({phase: "priority"});
     } else if (result?.canceled) {
-      showJob({phase: "canceled", message: "本次读取已结束，可以重试。"});
+      showJob({phase: "canceled", message: result.message ?? "本次读取已结束，可以重试。"});
     } else if (["checking", "resolving"].includes(jobPhase)) {
-      showJob({phase: "error", message: result?.error ?? "无法获取字幕，请重试。"});
+      showJob({phase: "error", message: result?.error ?? "扩展后台没有返回结果，请刷新当前视频页后重试。"});
     }
   }
 

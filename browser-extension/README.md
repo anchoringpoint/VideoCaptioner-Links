@@ -1,6 +1,6 @@
 # VideoCaptioner Links 浏览器扩展
 
-[下载 Chrome / Edge 扩展 v0.5.9](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.9) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.6/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
+[下载 Chrome / Edge 扩展 v0.5.10](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.10) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
 
 在 B 站或 YouTube 视频页，点击播放器左侧的「复制字幕给 AI」。左侧空间不足时，按钮会放在播放器下方靠左。复制内容包含视频标题、可获取的简介和字幕，最后一行默认是「用简体中文回答」。点击工具栏里的扩展图标，可在「AI 回答语言」选择英语、繁体中文等语言，下次复制时就会使用新的提示语。
 
@@ -15,6 +15,8 @@ VideoCaptioner Links 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIF
 1. 登录 B 站。扩展默认开启「稍后再看」自动转录，新加入的视频优先检查。扩展逐个分 P 检查站内字幕，确认没有字幕才下载音轨进行本地转录。主动关闭自动转录后，更新和重新加载会保留这个设置。
 2. 平时直接使用播放页的复制按钮。需要管理队列时，点击浏览器工具栏里的扩展图标，打开选项页并展开「查看后台任务」。可以查看进度、暂停或重试，也可以关闭自动转录后手动选择要检查的视频。
 3. 显示「已保存全文」后，打开原视频，点击播放器旁的复制按钮。复制内容包含视频标题、可获取的简介和全文。
+
+手机端加入「稍后再看」后，在电脑上登录同一个 B 站账号。打开或切回「稍后再看」标签页会主动同步账号列表，也可以在扩展选项的「稍后再看」页点「同步列表」。
 
 扩展会直接使用可读取的站内字幕。站内字幕暂时读取失败时，后台会稍后复查。切换分 P 会读取对应的字幕。
 
@@ -51,9 +53,15 @@ Edge 可以在 `edge://extensions/` 中用同样的方法加载。
 
 ## 更新并保留字幕缓存
 
-Windows 上运行「Windows ZIP 更新工具」，选择新版 ZIP。工具会覆盖原扩展目录，沿用原来的扩展条目和字幕缓存。已运行 v0.5.6 或更新版本时，扩展会自动重新加载。从 v0.5.5 或更早版本升级时，在扩展管理页找到原条目，点一次「重新加载」。
+### Windows ZIP 更新工具（EXE）
 
-手动更新时，可以把 ZIP 解压到原扩展目录，再对原条目点「重新加载」。更新后刷新已打开的视频页。
+1. 下载最新浏览器扩展 ZIP 和 Windows ZIP 更新工具，保留 ZIP 原样。 [GitHub 发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases)
+2. 双击更新工具，点击「选择新版 ZIP…」，选中刚下载的 ZIP。也可以把 ZIP 拖到 EXE 上。发现多份安装时，按浏览器、用户配置和扩展 ID 选平时使用的那项。
+3. 按提示重新加载原条目，再刷新已打开的视频页。从 v0.5.6 或更新版本升级时，浏览器打开且扩展启用，通常约一分钟会自动重载。从 v0.5.5 或更早版本升级时，在扩展管理页对原条目点「重新加载」。
+
+更新会覆盖原扩展目录，沿用原来的扩展 ID、设置和字幕缓存。工具窗口也提供下载新版 ZIP 和打开脚本说明的入口。
+
+手动更新时，可以把 ZIP 解压覆盖到原扩展目录，再对原条目点「重新加载」并刷新视频页。
 
 ### 开发者更新方式
 

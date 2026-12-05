@@ -7,8 +7,11 @@
       body { max-width: 600px; margin: 24px auto; padding: 0 16px; font: 14px/1.5 system-ui, sans-serif; }
       body > section { border-top: 1px solid #dbe8df; margin-top: 16px; padding-top: 12px; }
       h2 { margin: 0 0 8px; font-size: 15px; }
+      h3 { margin: 14px 0 6px; font-size: 14px; }
       label { display: block; margin-bottom: 6px; }
       button, select { font: inherit; max-width: 100%; }
+      #windows-update ol { padding-inline-start: 24px; }
+      #windows-update pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; background: #f1f5f2; }
       #ai-answer-language { margin-bottom: 12px; }
       #background-mode { margin-bottom: 10px; }
       #automatic-status { margin: 0 0 8px; }
@@ -53,7 +56,21 @@
       <h2 id="maintenance-heading">扩展维护</h2>
       <p>重新加载会中断当前转录。已保存的字幕可继续使用。</p>
       <button type="button" id="reload-extension">重新加载扩展</button>
-      <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.6/VideoCaptioner-Links-Update-Windows.exe">Windows ZIP 更新工具</a>
+      <div id="windows-update">
+        <h3>Windows ZIP 更新工具（EXE）</h3>
+        <p><a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases">下载新版扩展 ZIP</a> · <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe">下载更新工具</a></p>
+        <ol>
+          <li>运行更新工具，选择下载的新版扩展 ZIP。保留 ZIP 原样即可。</li>
+          <li>有多个扩展条目时，选平时使用的那项。工具会覆盖原目录，保留设置和字幕缓存。</li>
+          <li>按提示重新加载原条目，然后刷新视频页。从 v0.5.6 或更新版本升级时，浏览器打开且扩展启用，通常会自动重载。</li>
+        </ol>
+        <h3>PowerShell 脚本版</h3>
+        <p><a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Links-Update-Windows.ps1">下载脚本</a> · <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/blob/main/scripts/update_browser_extension.ps1">查看源码</a></p>
+        <p>在 PowerShell 中运行，把示例路径换成原扩展的 <code>manifest.json</code> 所在目录。</p>
+        <pre><code>.\VideoCaptioner-Links-Update-Windows.ps1 -ExtensionDir "D:\扩展\VideoCaptioner-Links"</code></pre>
+        <p>脚本会下载并校验新版 ZIP，备份旧目录。完成后在扩展管理页重新加载原条目，再刷新视频页。</p>
+        <p><a href="https://github.com/anchoringpoint/VideoCaptioner-Links/blob/main/browser-extension/README.md#更新并保留字幕缓存">完整更新说明与 Git 更新方式</a></p>
+      </div>
     </section>
     <p id="status" role="status"></p>
   </body>

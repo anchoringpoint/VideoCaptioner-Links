@@ -232,7 +232,8 @@
         ? (task.automatic ? "暂停" : "取消") : "重试";
       if (row.action.textContent !== actionLabel) row.action.textContent = actionLabel;
     }
-    queueMessage.textContent = queue.length ? "离开本页后，扩展仍会逐个处理后台任务。" : "还没有后台任务。";
+    queueMessage.textContent = sync?.ok === false ? sync.message
+      : queue.length ? "离开本页后，扩展仍会逐个处理后台任务。" : "还没有后台任务。";
     updateListStatuses();
   }
 

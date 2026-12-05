@@ -2,16 +2,22 @@
 
 在 B 站和 YouTube 播放页一键复制字幕给 AI。也可在 Windows 桌面版粘贴链接，获取字幕或下载视频。
 
-[打开下载页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [下载 Chrome / Edge 扩展 v0.5.9](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.9/VideoCaptioner-Links-Chrome-0.5.9.zip) · [下载 Windows 64 位版](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Windows-x64.exe)
+[打开下载页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [下载 Chrome / Edge 扩展 v0.5.10](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Chrome-0.5.10.zip) · [下载 Windows 64 位版](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Windows-x64.exe)
 
 ## Chrome 和 Edge 扩展
 
 点击播放页的「复制字幕给 AI」，一起复制标题、可获取的简介和字幕，末尾默认附上「用简体中文回答」，可在扩展选项选择其他回答语言。B 站「稍后再看」会在后台从新到旧检查，确认没有站内字幕才在本机转录。主动点击播放页按钮时，当前视频优先处理。
 
 - 首次安装，解压扩展 ZIP 后，在浏览器扩展管理页开启开发者模式，加载包含 `manifest.json` 的目录。
-- Windows 上更新，可用下载页提供的 ZIP 更新工具，也可用[开源 PowerShell 脚本](scripts/update_browser_extension.ps1)下载新版并覆盖原安装目录，保留字幕缓存。
 
-[扩展功能与安装指南](browser-extension/README.md) · [开发者更新方式](browser-extension/README.md#开发者更新方式) · [扩展更新记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.9)
+[扩展功能与安装指南](browser-extension/README.md) · [扩展更新记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.10)
+
+### Windows 扩展更新工具
+
+- **EXE**。下载新版扩展 ZIP，运行更新工具并选择 ZIP，按提示更新原条目和刷新视频页。 [下载 Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe)
+- **PowerShell**。指定原扩展目录，脚本会下载新版、校验 ZIP 并备份旧目录。完成后对原条目点「重新加载」。 [下载脚本](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Links-Update-Windows.ps1) · [命令与源码](browser-extension/README.md#开发者更新方式)
+
+两种方式都保留原扩展 ID、设置和字幕缓存。扩展选项中的「扩展维护」也有更新步骤。 [完整更新说明](browser-extension/README.md#更新并保留字幕缓存)
 
 ## Windows 桌面版
 

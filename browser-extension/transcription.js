@@ -6,7 +6,9 @@
   const optionsPage = chrome.runtime.getURL("options.html");
   const retryMinutes = [1, 5, 30, 120, 1440];
   const SUBTITLE_LOOKUP_TIMEOUT_MS = 25_000;
+  const WATCH_LATER_OPEN_SYNC_MS = 15_000;
   const subtitleLookups = new Map();
+  let lastWatchLaterOpenSync = -Infinity;
   let starting;
   let closing;
   let queueOperations = Promise.resolve();
@@ -585,6 +587,14 @@
     await syncWatchLater();
   }
 
+  function syncOnWatchLaterOpen(address) {
+    if (!address || !vclWatchLaterPage(new URL(address))) return;
+    const now = Date.now();
+    if (now - lastWatchLaterOpenSync < WATCH_LATER_OPEN_SYNC_MS) return;
+    lastWatchLaterOpenSync = now;
+    void startWatching().catch(() => {});
+  }
+
   chrome.webRequest.onCompleted.addListener(details => {
     if (details.method !== "POST" || details.statusCode < 200 || details.statusCode >= 300
       || details.initiator !== "https://www.bilibili.com"
@@ -616,6 +626,21 @@
     }
     const {watchLaterMemberUrls} = await chrome.storage.local.get("watchLaterMemberUrls");
     return manageSubtitleCache(watchLaterMemberUrls ? new Set(watchLaterMemberUrls) : null);
+  }
+
+  async function handleVideoMessage(message, tabId) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const video = vclVideoPage(tab?.url);
+    if (message.type === "vcl-video-navigated") {
+      await cancel(tabId, video?.url, true);
+      return;
+    }
+    if (!video || message.url !== video.url) {
+      return {canceled: true, message: "播放页正在切换，请在当前视频重新点击。"};
+    }
+    if (message.type === "vcl-subtitle-status") return subtitleStatus(video);
+    if (message.type === "vcl-transcribe") return requestSubtitle(tabId, video);
+    return cancel(tabId, video.url);
   }
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -650,24 +675,19 @@
     if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status"].includes(message?.type)) {
       return false;
     }
-    const video = vclVideoPage(sender.url);
-    const tabId = sender.tab.id;
-    if (message.type === "vcl-video-navigated") {
-      void cancel(tabId, video?.url, true).catch(() => {});
-      return false;
-    }
-    if (!video || message.url !== video.url) return false;
-    const task = message.type === "vcl-subtitle-status" ? subtitleStatus(video)
-      : message.type === "vcl-transcribe" ? requestSubtitle(tabId, video) : cancel(tabId, video.url);
-    task.then(reply, error => reply({
+    handleVideoMessage(message, sender.tab.id).then(reply, error => reply({
       error: error.name === "Error" ? error.message : "读取站内字幕超时或失败，请重试。",
     }));
     return true;
   });
 
-  chrome.tabs.onUpdated.addListener((tabId, change) => {
+  chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
     if (change.status === "loading") void cancel(tabId, null, true).catch(() => {});
     else if (change.url) void cancel(tabId, videoUrl(change.url), true).catch(() => {});
+    syncOnWatchLaterOpen(change.url ?? (change.status === "complete" ? tab.url : undefined));
+  });
+  chrome.tabs.onActivated.addListener(({tabId}) => {
+    void chrome.tabs.get(tabId).then(tab => syncOnWatchLaterOpen(tab.url)).catch(() => {});
   });
   chrome.tabs.onRemoved.addListener(tabId => { void cancel(tabId, null, true).catch(() => {}); });
   chrome.action.onClicked.addListener(() => {
