@@ -237,7 +237,7 @@
       // Keep cached subtitles copyable if extension storage is temporarily unavailable.
     }
     if (currentVideo()?.key !== videoKey) return false;
-    await navigator.clipboard.writeText(`${text}\n\n用${vclAiAnswerLanguages.get(language)}回答`);
+    await navigator.clipboard.writeText(`${text}\n\n用${vclAiAnswerLanguages.get(language).promptName}回答`);
     return true;
   }
 

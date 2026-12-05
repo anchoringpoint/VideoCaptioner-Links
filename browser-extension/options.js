@@ -14,8 +14,11 @@ let automaticRevision = 0;
 let savedAiAnswerLanguage = vclDefaultAiAnswerLanguage;
 let answerLanguageRevision = 0;
 
-for (const [code, name] of vclAiAnswerLanguages) {
-  aiAnswerLanguage.add(new Option(code === vclDefaultAiAnswerLanguage ? `${name}（默认）` : name, code));
+for (const [code, {label}] of vclAiAnswerLanguages) {
+  const option = new Option(code === vclDefaultAiAnswerLanguage ? `${label}（默认）` : label, code);
+  option.lang = code;
+  option.dir = "auto";
+  aiAnswerLanguage.add(option);
 }
 
 function showAiAnswerLanguage(value) {
