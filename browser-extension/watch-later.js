@@ -159,11 +159,13 @@
       if (state?.completed !== undefined) {
         const minutes = Math.ceil(state.remainingSeconds / 60);
         const step = {
-          cooling: "低占用等待", loading: "加载模型", retrying: "短段重识别", recovering: "超时重试",
+          cooling: "低占用等待", loading: "加载模型", retrying: "同窗重识别",
+          splitting: "拆分当前窗口", resuming: "从草稿继续",
         }[state.step] ?? "识别语音";
         return [
           `${step} · ${state.completed}/${state.total} 段`,
-          state.window ? `当前段第 ${state.window} 个识别窗口` : "",
+          state.resumed ? `已续接 ${state.resumed} 段` : "",
+          state.degraded ? `${state.degraded} 段异常` : "",
           minutes > 0 ? `约剩 ${minutes} 分钟` : "",
         ].filter(Boolean).join(" · ");
       }
@@ -177,7 +179,9 @@
       return `${task.message} ${when}自动重试。`;
     }
     return {
-      queued: "等待检查站内字幕", ready: "已保存全文", canceled: task.automatic ? "已暂停，可手动重试" : "已取消",
+      queued: "等待检查站内字幕",
+      ready: task.degradedSegments ? `已保存 · ${task.degradedSegments} 段识别异常` : "已保存全文",
+      canceled: task.automatic ? "已暂停，可手动重试" : "已取消",
       error: task.message || "处理失败，请重试。",
     }[task.status] ?? "";
   }

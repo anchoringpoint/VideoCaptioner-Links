@@ -4,17 +4,15 @@ let model;
 
 let nextWindowAt = 0;
 
-// Report each overlapping Whisper window and throttle between windows in low-usage mode.
+// Report each decoding attempt and throttle between attempts in low-usage mode.
 function trackGeneration(generate, lowUsage, step) {
-  let window = 0;
   return async (...args) => {
-    window += 1;
     const waitMs = Math.ceil(nextWindowAt - performance.now());
     if (lowUsage && waitMs > 0) {
-      postMessage({step: "cooling", window, waitMs});
+      postMessage({step: "cooling", waitMs});
       await new Promise(resolve => setTimeout(resolve, waitMs));
     }
-    postMessage({step, window});
+    postMessage({step});
     const started = performance.now();
     try {
       return await generate(...args);
@@ -34,14 +32,12 @@ self.onmessage = async ({data: {samples, language, threads, lowUsage}}) => {
       model = await loadModel(threads);
     }
     step = "recognizing";
-    postMessage({step});
     const generate = model.model.generate;
     model.model.generate = trackGeneration(generate.bind(model.model), lowUsage, step);
     let result;
     try {
       result = await recognizeSegment(model, samples, language, undefined, () => {
         model.model.generate = trackGeneration(generate.bind(model.model), lowUsage, "retrying");
-        postMessage({step: "retrying"});
       });
     } finally {
       model.model.generate = generate;

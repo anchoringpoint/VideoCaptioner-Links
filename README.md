@@ -2,7 +2,7 @@
 
 在 B 站和 YouTube 播放页一键复制字幕给 AI。也可在 Windows 桌面版粘贴链接，获取字幕或下载视频。
 
-[打开下载页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [下载 Chrome / Edge 扩展 v0.5.13](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.13/VideoCaptioner-Links-Chrome-0.5.13.zip) · [下载 Windows 64 位版](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Windows-x64.exe)
+[打开下载页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [下载 Chrome / Edge 扩展 v0.5.14](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.14/VideoCaptioner-Links-Chrome-0.5.14.zip) · [下载 Windows 64 位版](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Windows-x64.exe)
 
 ## Chrome 和 Edge 扩展
 
@@ -10,7 +10,7 @@
 
 - 首次安装，解压扩展 ZIP 后，在浏览器扩展管理页开启开发者模式，加载包含 `manifest.json` 的目录。
 
-[扩展功能与安装指南](browser-extension/README.md) · [扩展更新记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.13)
+[扩展功能与安装指南](browser-extension/README.md) · [扩展更新记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.14)
 
 ### Windows 扩展更新工具
 

@@ -2,22 +2,46 @@ let subtitleDatabase;
 const SUBTITLE_RETENTION_DAYS = 30;
 const SUBTITLE_DAY_MS = 86400_000;
 
-function subtitleStore(mode, operation) {
+function subtitleTransaction(stores, mode, operation) {
   subtitleDatabase ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("video-captioner", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("subtitles");
-    request.onsuccess = () => resolve(request.result);
+    const request = indexedDB.open("video-captioner", 2);
+    request.onupgradeneeded = event => {
+      if (event.oldVersion < 1) request.result.createObjectStore("subtitles");
+      if (event.oldVersion < 2) request.result.createObjectStore("drafts");
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => {
+        database.close();
+        subtitleDatabase = undefined;
+      };
+      resolve(database);
+    };
     request.onerror = () => reject(request.error);
   }).catch(error => {
     subtitleDatabase = undefined;
     throw error;
   });
   return subtitleDatabase.then(database => new Promise((resolve, reject) => {
-    const transaction = database.transaction("subtitles", mode);
-    const result = operation(transaction.objectStore("subtitles"));
+    const transaction = database.transaction(stores, mode);
+    const result = operation(transaction);
     transaction.oncomplete = () => resolve(result?.result);
     transaction.onabort = () => reject(transaction.error);
   }));
+}
+
+function subtitleStore(mode, operation) {
+  return subtitleTransaction(["subtitles"], mode, transaction => operation(transaction.objectStore("subtitles")));
+}
+
+function readSubtitleDraft(key) {
+  return subtitleTransaction(["drafts"], "readonly", transaction => transaction.objectStore("drafts").get(key));
+}
+
+function saveSubtitleDraft(key, draft) {
+  const savedAt = Date.now();
+  return subtitleTransaction(["drafts"], "readwrite",
+    transaction => transaction.objectStore("drafts").put({...draft, savedAt}, key));
 }
 
 async function readSavedSubtitle(url, language) {
@@ -25,11 +49,15 @@ async function readSavedSubtitle(url, language) {
   return siteSubtitle ?? subtitleStore("readonly", store => store.get(`${language}:${url}`));
 }
 
-function saveSubtitle(urls, source, result) {
-  const {title, description, transcript} = result;
+function saveSubtitle(urls, source, result, draftKey) {
+  const {title, description, transcript, degradedSegments} = result;
   const savedAt = Date.now();
-  return subtitleStore("readwrite", store => {
-    for (const url of urls) store.put({title, description, transcript, source, savedAt, urls}, `${source}:${url}`);
+  return subtitleTransaction(draftKey ? ["subtitles", "drafts"] : ["subtitles"], "readwrite", transaction => {
+    const store = transaction.objectStore("subtitles");
+    for (const url of urls) {
+      store.put({title, description, transcript, degradedSegments, source, savedAt, urls}, `${source}:${url}`);
+    }
+    if (draftKey) transaction.objectStore("drafts").delete(draftKey);
   });
 }
 
@@ -42,6 +70,20 @@ async function manageSubtitleCache(memberUrls, action = "inspect") {
   const expiry = now - SUBTITLE_RETENTION_DAYS * SUBTITLE_DAY_MS;
   const stats = {totalBytes: 0, outsideBytes: 0};
   const encoder = new TextEncoder();
+  if (action === "expire") {
+    await subtitleTransaction(["drafts"], "readwrite", transaction => {
+      const request = transaction.objectStore("drafts").openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const {savedAt, urls} = cursor.value;
+        const inList = urls.some(url => memberUrls?.has(url));
+        const listUnavailable = memberUrls === null && urls.some(url => url.startsWith("https://www.bilibili.com/"));
+        if (!inList && !listUnavailable && savedAt <= expiry) cursor.delete();
+        cursor.continue();
+      };
+    });
+  }
   await subtitleStore(action === "inspect" ? "readonly" : "readwrite", store => {
     const request = store.openCursor();
     request.onsuccess = () => {

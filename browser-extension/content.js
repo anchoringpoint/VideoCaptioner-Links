@@ -98,6 +98,10 @@
     }
   }
 
+  function subtitleWarning(result) {
+    return result.degradedSegments ? `${result.degradedSegments} 段识别异常，已在字幕中标注。` : "";
+  }
+
   async function loadLocalSubtitle(video, invalidate = false) {
     const result = await sendBackground({type: "vcl-subtitle-status", url: video.url}).catch(() => null);
     if (video.key !== displayedKey || video.key !== currentVideo()?.key
@@ -107,7 +111,7 @@
         if (jobPhase === "queued") showJob({phase: "ready", ...result.saved});
         else {
           rememberSubtitle(result.saved, video);
-          resultWarning = undefined;
+          resultWarning = subtitleWarning(result.saved);
         }
       } else if (invalidate && recordedSubtitle) {
         recordedSubtitle = undefined;
@@ -311,8 +315,8 @@
       const estimate = seconds >= 60 ? `${Math.ceil(seconds / 60)} 分钟` : `${seconds} 秒`;
       metrics.textContent = [
         `已处理 ${message.completed}/${message.total} 段`,
-        message.window ? `当前段第 ${message.window} 个识别窗口` : "",
-        message.failed ? `${message.failed} 段失败` : "",
+        message.resumed ? `已续接 ${message.resumed} 段` : "",
+        message.degraded ? `${message.degraded} 段异常` : "",
         seconds > 0 ? `约剩 ${estimate}` : "",
       ].filter(Boolean).join(" · ");
     } else {
@@ -328,10 +332,7 @@
     copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
     cancel.hidden = !foreground && !["checking", "priority"].includes(jobPhase);
     copyLink.hidden = !currentVideo()?.watchLater && !offerTranscription && !["error", "canceled"].includes(jobPhase);
-    resultWarning = [
-      message.failed ? `${message.failed} 段转录失败。` : "",
-      message.incomplete ? `${message.incomplete} 段识别出现重复，可能漏句。` : "",
-    ].filter(Boolean).join(" ");
+    resultWarning = subtitleWarning(message);
     const text = {
       checking: "正在检查本机缓存和站内字幕…",
       priority: "已优先安排，等待转录开始…",
@@ -345,8 +346,8 @@
     }[jobPhase] ?? "";
     const step = {
       decoding: "正在解码已下载的音轨…", loading: "正在加载本地语音模型…", recognizing: "正在识别语音…",
-      retrying: "检测到重复，正在用短段重识别…",
-      recovering: "识别超时，正在重试这一段…",
+      retrying: "正在重识别当前窗口…", splitting: "正在按音量谷底拆分当前窗口…",
+      resuming: "正在从已保存的片段继续…", cooling: "低占用等待…",
     }[message.step];
     const nextStatus = step && foreground ? `优先转录 · ${step}` : step || text;
     if (status.textContent !== nextStatus) status.textContent = nextStatus;

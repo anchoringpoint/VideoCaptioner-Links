@@ -1,12 +1,9 @@
 import {env, LogitsProcessor, LogitsProcessorList, pipeline} from "./vendor/transformers.min.js";
 
 const MODEL = "Xenova/whisper-base";
-export const WINDOW_SECONDS = 29;
-export const STRIDE_SECONDS = 4;
-const RECOGNITION_WINDOWS = [
-  {chunk_length_s: WINDOW_SECONDS, stride_length_s: STRIDE_SECONDS},
-  {chunk_length_s: 14, stride_length_s: 2, no_repeat_ngram_size: 8},
-  {chunk_length_s: 10, stride_length_s: 2, no_repeat_ngram_size: 6},
+const DECODING_ATTEMPTS = [
+  {do_sample: false},
+  {do_sample: true, temperature: 0.35, repetition_penalty: 1.1},
 ];
 
 env.allowLocalModels = true;
@@ -58,35 +55,29 @@ class RepeatStop extends LogitsProcessor {
   }
 }
 
-function collapseLoops(text) {
-  return text.replace(/([^\s\n][^\n]{0,35}?)(?:\1){3,}/gu, (run, phrase) => {
-    return run.length >= 12 ? phrase : run;
-  });
+async function passesQualityGate(text) {
+  if (!text || [...text.matchAll(/([^\s\n][^\n]{0,35}?)(?:\1){3,}/gu)]
+    .some(([run]) => run.length >= 12)) return false;
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length < 40) return true;
+  const gzip = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  return bytes.length / (await new Response(gzip).arrayBuffer()).byteLength <= 2.3;
 }
 
 export async function recognizeSegment(model, clip, language, signal, onRetry = () => {}) {
-  const format = {language, task: "transcribe", return_timestamps: false};
+  const format = {language, task: "transcribe", return_timestamps: false, chunk_length_s: 0};
   const endTokens = model.model.generation_config?.eos_token_id ?? model.model.config.eos_token_id;
   const eosToken = Array.isArray(endTokens) ? endTokens[0] : endTokens;
-  let partial = "";
-  for (const [attempt, window] of RECOGNITION_WINDOWS.entries()) {
+  for (const [attempt, decoding] of DECODING_ATTEMPTS.entries()) {
     signal?.throwIfAborted();
     if (attempt) await onRetry();
     // Transformers.js 4.3.2 forwards logits_processor but drops stopping_criteria for Whisper.
     const stop = new RepeatStop(eosToken);
     const processors = new LogitsProcessorList();
     processors.push(stop);
-    try {
-      const output = (await model(clip, {...format, ...window, logits_processor: processors})).text.trim();
-      const text = collapseLoops(output);
-      if (!stop.triggered && text === output && (text || !attempt)) return {text, incomplete: false};
-      // A very short window can lose context. Keep the earlier text if both retries still loop.
-      if (text && (attempt < 2 || !partial)) partial = text;
-    } catch (error) {
-      signal?.throwIfAborted();
-      if (!attempt) throw error;
-      console.warn("VideoCaptioner short-window transcription:", error);
-    }
+    const text = (await model(clip, {...format, ...decoding, logits_processor: processors})).text.trim();
+    signal?.throwIfAborted();
+    if (!stop.triggered && await passesQualityGate(text)) return {text};
   }
-  return {text: partial, incomplete: true};
+  return {text: "", degraded: true};
 }

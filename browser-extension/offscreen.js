@@ -1,6 +1,5 @@
-const SAMPLE_RATE = 16_000;
-// Three 29-second Whisper windows with 8 seconds of overlap.
-const SEGMENT_SAMPLES = 71 * SAMPLE_RATE;
+import {hasSpeechInput, mergeSegments, planSegments, SAMPLE_RATE, splitSegment} from "./audio-segments.js";
+
 const INFERENCE_STEP_TIMEOUT_MS = 120_000;
 const MAX_AUDIO_DOWNLOAD_BYTES = 192 * 1024 * 1024;
 const AUDIO_TOO_LARGE = "音轨超过扩展的 192 MB 下载上限。可复制原视频链接，用桌面版转录。";
@@ -129,12 +128,6 @@ async function decodeTrack(blob) {
   return samples;
 }
 
-function hasSpeechInput(samples) {
-  let energy = 0;
-  for (const sample of samples) energy += sample ** 2;
-  return samples.length > 0 && energy / samples.length > 1e-6;
-}
-
 function infer(worker, samples, job, threads, onStep) {
   const {signal} = job.controller;
   return new Promise((resolve, reject) => {
@@ -159,7 +152,7 @@ function infer(worker, samples, job, threads, onStep) {
     worker.onmessage = ({data}) => {
       if (data.step) {
         restartTimer(data.step === "cooling" ? data.waitMs : 0);
-        onStep(data.step, data.window);
+        onStep(data.step);
       } else if (data.error) {
         end(undefined, new Error(data.error, {cause: data.loading ? "model" : undefined}));
       } else {
@@ -176,96 +169,108 @@ function infer(worker, samples, job, threads, onStep) {
   });
 }
 
-async function recognize(job, samples) {
+function draftResult(job, draft) {
+  const transcript = mergeSegments(draft.partialSegments) || "[音轨未检出语音]";
+  const degradedSegments = draft.partialSegments.filter(segment => segment.degraded).length;
+  return {phase: "ready", transcript, degradedSegments, title: job.media.title, description: job.media.description};
+}
+
+async function recognize(job, samples, saved) {
   const {signal} = job.controller;
-  const total = Math.ceil(samples.length / SEGMENT_SAMPLES);
-  const parts = [];
-  let failed = 0;
-  let incomplete = 0;
-  let inferenceMs = 0;
+  const draft = saved ?? {urls: job.cacheKeys, pendingSegments: planSegments(samples), partialSegments: []};
+  const {pendingSegments, partialSegments} = draft;
+  const last = pendingSegments.at(-1);
+  if (last && last.end !== samples.length) {
+    // Different AAC renditions can have slightly different encoder padding.
+    if (Math.abs(last.end - samples.length) > SAMPLE_RATE || samples.length <= last.start) {
+      throw new Error("音轨时长变化，无法对齐已保存的草稿，请重试。");
+    }
+    last.end = samples.length;
+  }
+  const resumed = partialSegments.length;
+  let degraded = partialSegments.filter(segment => segment.degraded).length;
+  let covered = partialSegments.at(-1)?.end ?? 0;
+  let measuredSamples = 0;
+  let measuredMs = 0;
   let threads = job.lowUsage ? 1 : 4;
   let worker;
 
-  function update(completed, step = "recognizing", window) {
-    const processed = Math.min(completed * SEGMENT_SAMPLES, samples.length);
-    const remainingSeconds = inferenceMs && processed
-      ? Math.ceil(inferenceMs * (samples.length - processed) / (1000 * processed))
+  function update(step = "recognizing") {
+    const remainingSeconds = measuredSamples
+      ? Math.ceil(measuredMs * (samples.length - covered) / (1000 * measuredSamples))
       : undefined;
-    return report(job, {phase: "processing", step, window, completed, total, failed, remainingSeconds});
+    void report(job, {phase: "processing", step, completed: partialSegments.length,
+      total: partialSegments.length + pendingSegments.length, resumed, degraded, remainingSeconds});
   }
 
-  async function process(clip, index) {
-    worker ??= new Worker("inference-worker.js", {type: "module"});
-    try {
-      return await infer(worker, clip, job, threads, (step, window) => { void update(index, step, window); });
-    } catch (error) {
-      worker.terminate();
-      worker = undefined;
-      throw error;
-    }
+  function stopWorker() {
+    worker?.terminate();
+    worker = undefined;
   }
 
-  async function recognizeClip(clip, index) {
-    try {
-      return await process(clip, index);
-    } catch (error) {
-      if (signal.aborted || error.name !== "TimeoutError") throw error;
-      threads = Math.min(threads, 2);
-      void update(index, "recovering");
-      const midpoint = Math.ceil(clip.length / 2);
-      const first = await process(clip.subarray(0, midpoint), index);
-      try {
-        const second = await process(clip.subarray(midpoint), index);
-        return {
-          text: [first.text, second.text].filter(Boolean).join(" "),
-          incomplete: first.incomplete || second.incomplete,
-        };
-      } catch (retryError) {
-        signal.throwIfAborted();
-        if (!first.text || retryError.cause === "model") throw retryError;
-        return {text: first.text, incomplete: true};
-      }
-    }
+  async function checkpoint() {
+    signal.throwIfAborted();
+    await saveSubtitleDraft(job.draftKey, draft);
+    signal.throwIfAborted();
   }
 
+  update(resumed ? "resuming" : "recognizing");
   try {
-    for (let index = 0; index < total; index += 1) {
+    while (pendingSegments.length) {
       signal.throwIfAborted();
-      await pauseAtBoundary(job, () => {
-        worker?.terminate();
-        worker = undefined;
-      });
-      const clip = samples.subarray(index * SEGMENT_SAMPLES, (index + 1) * SEGMENT_SAMPLES);
+      await pauseAtBoundary(job, stopWorker);
+      const segment = pendingSegments[0];
+      const {start, end} = segment;
+      const clip = samples.subarray(start, end);
+      let result = {text: ""};
       if (hasSpeechInput(clip)) {
         const startedAt = performance.now();
         try {
-          const result = await recognizeClip(clip, index);
-          if (result.text) parts.push(result.text);
-          if (result.incomplete) incomplete += 1;
+          worker ??= new Worker("inference-worker.js", {type: "module"});
+          result = await infer(worker, clip, job, threads, update);
         } catch (error) {
+          stopWorker();
           signal.throwIfAborted();
-          console.warn("VideoCaptioner local transcription:", error);
           if (error.cause === "model") throw new Error("本地模型加载失败，请重新加载完整的扩展包。");
-          failed += 1;
+          if (error.name === "TimeoutError") threads = Math.min(threads, 2);
+          console.warn("VideoCaptioner transcription window:", error);
+          result = {text: "", degraded: true};
         }
-        inferenceMs += performance.now() - startedAt;
+        measuredMs += performance.now() - startedAt;
+        if (result.degraded) {
+          const children = splitSegment(samples, segment);
+          if (children) {
+            pendingSegments.splice(0, 1, ...children);
+            await checkpoint();
+            update("splitting");
+            continue;
+          }
+        }
+        measuredSamples += end - start;
       }
-      void update(index + 1);
+      partialSegments.push({start, end, text: result.text, ...(result.degraded ? {degraded: true} : {})});
+      pendingSegments.shift();
+      covered = end;
+      if (result.degraded) degraded += 1;
+      await checkpoint();
+      update();
     }
   } finally {
-    worker?.terminate();
+    stopWorker();
   }
-
-  const transcript = parts.join("\n");
-  if (!transcript) throw new Error(failed
-    ? "本地语音识别失败，请重试。" : "音轨中未识别到语音，请检查音轨和所选语言。");
-  return {phase: "ready", transcript, failed, incomplete, title: job.media.title, description: job.media.description};
+  return draftResult(job, draft);
 }
 
 async function run(job) {
   const {signal} = job.controller;
   let result;
   try {
+    const draft = await readSubtitleDraft(job.draftKey);
+    signal.throwIfAborted();
+    if (draft && !draft.pendingSegments.length) {
+      await report(job, draftResult(job, draft));
+      return;
+    }
     const blob = await download(job);
     signal.throwIfAborted();
     await pauseAtBoundary(job);
@@ -277,7 +282,7 @@ async function run(job) {
       console.warn("VideoCaptioner audio decode:", error);
       throw new Error("下载完成，浏览器无法解码这条音轨。");
     }
-    result = await recognize(job, samples);
+    result = await recognize(job, samples, draft);
   } catch (error) {
     if (signal.aborted) return;
     result = {phase: "error", message: error.message ?? "后台转录失败，请重试。"};
@@ -290,12 +295,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === "status" || message.type === "paused") {
     const job = message.type === "status" ? active : paused;
     if (job) {
-      const {id, tabId, url, queued, state, cacheKeys, language} = job;
-      reply({id, tabId, url, queued, state, cacheKeys, language});
+      const {id, tabId, url, queued, state, cacheKeys, language, draftKey} = job;
+      reply({id, tabId, url, queued, state, cacheKeys, language, draftKey});
     } else reply(null);
   } else if (message.type === "start" && !active) {
-    const {id, tabId, url, media, language, cacheKeys, queued, lowUsage} = message;
-    active = {id, tabId, url, media, language, cacheKeys, queued, lowUsage, controller: new AbortController()};
+    const {id, tabId, url, media, language, cacheKeys, draftKey, queued, lowUsage} = message;
+    active = {id, tabId, url, media, language, cacheKeys, draftKey, queued, lowUsage, controller: new AbortController()};
     void run(active);
     reply(true);
   } else if (active && active.id === message.id && ["cancel", "release"].includes(message.type)) {

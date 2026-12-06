@@ -133,9 +133,11 @@
       await showState(tabId, video.url, {phase: "resolving"});
       const language = await languageFor(video);
       const cached = queued && await readSavedSubtitle(video.url, language);
-      if (cached) return {ready: true, source: cached.source};
+      if (cached) return {ready: true, source: cached.source, degradedSegments: cached.degradedSegments};
       const part = checkedPart ?? (video.site === "bilibili" ? await bilibiliPart(new URL(video.url)) : null);
       const cacheKeys = part?.cacheKeys ?? [video.url];
+      const canonicalUrl = cacheKeys.find(url => url.includes("/video/BV")) ?? cacheKeys[0];
+      const draftKey = `${language}:${part?.cid ?? ""}:${canonicalUrl}`;
       if (part && !checkedPart) {
         const subtitles = await readBilibiliSubtitles(part);
         if (subtitles) {
@@ -159,7 +161,7 @@
       if (task.canceled) return {canceled: true};
       const response = await jobPage("start", {
         id: task.id, tabId, url: video.url, media, language, cacheKeys, queued: Boolean(queued),
-        lowUsage,
+        lowUsage, draftKey,
       });
       if (response !== true) throw new Error("无法启动本地转录，请稍后重试。");
       return {ok: true};
@@ -216,7 +218,10 @@
   function updateTask(task, status, message) {
     task.status = status;
     task.message = message ?? "";
-    if (status !== "ready") delete task.source;
+    if (status !== "ready") {
+      delete task.source;
+      delete task.degradedSegments;
+    }
     if (status === "error" && task.automatic) {
       const step = Math.min(task.failures ?? 0, retryMinutes.length - 1);
       task.retryAt = Date.now() + retryMinutes[step] * 60_000;
@@ -229,27 +234,29 @@
 
   async function finish(job, queue) {
     let state = job.state;
-    const task = job.queued && queue.find(item => item.id === job.id && item.status === "running");
+    const task = job.queued ? queue.find(item => item.id === job.id && item.status === "running")
+      : state.phase === "ready" && queue.find(item => job.cacheKeys.includes(item.url));
     if (task || !job.queued) {
-      const partial = state.failed || state.incomplete;
-      if (state.phase === "ready" && !partial) {
+      if (state.phase === "ready") {
         try {
-          await saveSubtitle(job.cacheKeys, job.language, state);
+          await saveSubtitle(job.cacheKeys, job.language, state, job.draftKey);
         } catch (error) {
           console.warn("VideoCaptioner subtitle cache:", error);
           state = {...state, storageWarning: "字幕未能保存到本机，可重试。"};
         }
       }
       if (task) {
-        if (state.phase === "error" || state.storageWarning || partial) {
+        if (state.phase === "error" || state.storageWarning) {
           updateTask(task, "error", state.message || state.storageWarning
-            || PARTIAL_TRANSCRIPTION_MESSAGE);
+            || "后台转录失败，请重试。");
         } else {
           updateTask(task, "ready");
           task.source = job.language;
+          task.degradedSegments = state.degradedSegments;
         }
         await saveQueue(queue);
-      } else {
+      }
+      if (!job.queued) {
         await showState(job.tabId, job.url, state);
       }
     }
@@ -331,7 +338,10 @@
       const result = await start(undefined, vclVideoPage(item.url), item);
       if (result.ok) return;
       updateTask(item, result.busy ? "queued" : result.ready ? "ready" : "error", result.error);
-      if (result.ready) item.source = result.source;
+      if (result.ready) {
+        item.source = result.source;
+        item.degradedSegments = result.degradedSegments;
+      }
       await saveQueue(queue);
       if (!result.busy) void runQueue().catch(() => {});
     });
@@ -544,6 +554,7 @@
               if (previous.status === "ready" && !source) updateTask(previous, "queued");
               if (source && ["ready", "canceled", "error", "queued"].includes(previous.status)) {
                 updateTask(previous, "ready");
+                if (source !== previous.source) delete previous.degradedSegments;
                 previous.source = source;
               }
               if (previous.status === "error" && !previous.automatic) {
