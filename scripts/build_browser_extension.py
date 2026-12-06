@@ -120,7 +120,15 @@ def main():
                 destination = f"vendor/ONNXRuntime-{name}"
                 (STAGING / destination).write_bytes(wheel.read(path))
                 files.append(destination)
-        files.extend(path.as_posix() for path in model)
+        model_files = tuple(model)
+        files.extend(path.as_posix() for path in model_files)
+        model_info = {
+            "name": "Whisper Base",
+            "weightBytes": sum((STAGING / path).stat().st_size for path in model_files if path.suffix == ".onnx"),
+            "files": [path.as_posix() for path in model_files if path.suffix != ".md"],
+        }
+        (STAGING / "whisper-model-info.json").write_text(json.dumps(model_info), encoding="utf-8")
+        files.append("whisper-model-info.json")
 
     manifest = json.loads((STAGING / "manifest.json").read_text(encoding="utf-8"))
     target = ROOT / "artifacts" / f"VideoCaptioner-Links-Chrome-{manifest['version']}.zip"

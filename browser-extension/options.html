@@ -2,22 +2,10 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
     <title>VideoCaptioner Links 扩展选项</title>
-    <style>
-      body { max-width: 600px; margin: 24px auto; padding: 0 16px; font: 14px/1.5 system-ui, sans-serif; }
-      body > section { border-top: 1px solid #dbe8df; margin-top: 16px; padding-top: 12px; }
-      h2 { margin: 0 0 8px; font-size: 15px; }
-      h3 { margin: 14px 0 6px; font-size: 14px; }
-      label { display: block; margin-bottom: 6px; }
-      button, select { font: inherit; max-width: 100%; }
-      #windows-update ol { padding-inline-start: 24px; }
-      #windows-update pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; background: #f1f5f2; }
-      #ai-answer-language { margin-bottom: 12px; }
-      #background-mode { margin-bottom: 10px; }
-      #automatic-status { margin: 0 0 8px; }
-      #automatic-status:empty { display: none; }
-      #status { min-height: 1.5em; margin: 8px 0 0; }
-    </style>
+    <link rel="stylesheet" href="options.css">
     <link rel="stylesheet" href="watch-later.css">
     <script src="local-update.js" defer></script>
     <script src="ai-answer-language.js" defer></script>
@@ -25,53 +13,128 @@
     <script src="watch-later.js" defer></script>
   </head>
   <body>
-    <label for="ai-answer-language">AI 回答语言</label>
-    <select id="ai-answer-language" disabled></select>
-    <label for="language">本地转录语言</label>
-    <select id="language" disabled>
-      <option value="site">按网站默认（B 站中文，YouTube 英语）</option>
-      <option value="zh">中文</option>
-      <option value="en">英语</option>
-    </select>
-    <section aria-labelledby="automatic-heading">
-      <h2 id="automatic-heading">B 站「稍后再看」</h2>
-      <label><input type="checkbox" id="automatic" checked disabled autocomplete="off" aria-describedby="automatic-status"> 自动为没有站内字幕的视频转录</label>
-      <p id="automatic-status" role="status"></p>
-      <label for="background-mode">后台转录模式</label>
-      <select id="background-mode" disabled>
-        <option value="quiet">低占用（默认）</option>
-        <option value="fast">优先速度</option>
-      </select>
-      <details id="vcl-watch-details">
-        <summary>查看后台任务</summary>
-      </details>
-    </section>
-    <section aria-labelledby="storage-heading">
-      <h2 id="storage-heading">字幕缓存</h2>
-      <p>列表内的字幕持续保留。移出后保留 30 天，音轨在处理结束后释放。</p>
-      <p id="cache-summary">正在统计存储占用…</p>
-      <button type="button" id="clear-cache" disabled>清除列表外字幕</button>
-    </section>
-    <section aria-labelledby="maintenance-heading">
-      <h2 id="maintenance-heading">扩展维护</h2>
-      <p>重新加载会中断当前转录。已保存的字幕可继续使用。</p>
-      <button type="button" id="reload-extension">重新加载扩展</button>
-      <div id="windows-update">
-        <h3>Windows ZIP 更新工具（EXE）</h3>
-        <p><a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases">下载新版扩展 ZIP</a> · <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe">下载更新工具</a></p>
-        <ol>
-          <li>运行更新工具，选择下载的新版扩展 ZIP。保留 ZIP 原样即可。</li>
-          <li>有多个扩展条目时，选平时使用的那项。工具会覆盖原目录，保留设置和字幕缓存。</li>
-          <li>按提示重新加载原条目，然后刷新视频页。从 v0.5.6 或更新版本升级时，浏览器打开且扩展启用，通常会自动重载。</li>
-        </ol>
-        <h3>PowerShell 脚本版</h3>
-        <p><a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Links-Update-Windows.ps1">下载脚本</a> · <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/blob/main/scripts/update_browser_extension.ps1">查看源码</a></p>
-        <p>在 PowerShell 中运行，把示例路径换成原扩展的 <code>manifest.json</code> 所在目录。</p>
-        <pre><code>.\VideoCaptioner-Links-Update-Windows.ps1 -ExtensionDir "D:\扩展\VideoCaptioner-Links"</code></pre>
-        <p>脚本会下载并校验新版 ZIP，备份旧目录。完成后在扩展管理页重新加载原条目，再刷新视频页。</p>
-        <p><a href="https://github.com/anchoringpoint/VideoCaptioner-Links/blob/main/browser-extension/README.md#更新并保留字幕缓存">完整更新说明与 Git 更新方式</a></p>
-      </div>
-    </section>
-    <p id="status" role="status"></p>
+    <main class="settings">
+      <header class="card app-card">
+        <div class="app-heading">
+          <img id="extension-icon" class="app-icon" src="edge-logo-300.png" alt="" width="52" height="52">
+          <div>
+            <h1 id="extension-name">VideoCaptioner Links</h1>
+            <div class="app-badges">
+              <span id="extension-version" class="badge app-version" hidden></span>
+              <span id="install-source" class="badge" hidden></span>
+            </div>
+          </div>
+        </div>
+        <dl class="metadata">
+          <div class="metadata-row">
+            <dt>扩展 ID</dt>
+            <dd class="id-row">
+              <code id="extension-id"></code>
+              <button type="button" id="copy-extension-id" class="compact-button" disabled>复制 ID</button>
+              <span id="copy-id-status" class="sr-only" role="status"></span>
+            </dd>
+          </div>
+          <div class="metadata-row">
+            <dt>本地 Whisper</dt>
+            <dd id="whisper-status" data-state="checking" role="status">正在检查模型文件…</dd>
+          </div>
+        </dl>
+        <div class="link-row">
+          <a href="https://github.com/anchoringpoint/VideoCaptioner-Links" target="_blank" rel="noopener">GitHub 仓库</a>
+          <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/issues" target="_blank" rel="noopener">问题反馈</a>
+        </div>
+      </header>
+
+      <section class="card" aria-labelledby="preferences-heading">
+        <h2 id="preferences-heading">AI 与转录偏好</h2>
+        <div class="field">
+          <label for="ai-answer-language">AI 回答语言</label>
+          <select id="ai-answer-language" disabled></select>
+        </div>
+        <div class="field">
+          <div>
+            <label for="language">本地转录语言</label>
+            <p id="language-hint" class="hint">仅在无站内字幕、触发本地转录时生效。</p>
+          </div>
+          <select id="language" disabled aria-describedby="language-hint">
+            <option value="site">按网站默认（B 站中文，YouTube 英语）</option>
+            <option value="zh">中文</option>
+            <option value="en">英语</option>
+          </select>
+        </div>
+        <p id="status" class="feedback" role="status"></p>
+      </section>
+
+      <section class="card" aria-labelledby="automatic-heading">
+        <h2 id="automatic-heading">B 站「稍后再看」与缓存</h2>
+        <div class="field">
+          <div>
+            <label for="automatic">自动转录</label>
+            <p id="automatic-hint" class="hint">有站内字幕时直接读取。没有字幕的视频会在后台转录。</p>
+          </div>
+          <input type="checkbox" id="automatic" class="switch" role="switch" checked disabled autocomplete="off"
+            aria-describedby="automatic-hint automatic-status">
+        </div>
+        <p id="automatic-status" class="feedback" role="status"></p>
+        <div class="field">
+          <div>
+            <label for="background-mode">后台转录模式</label>
+            <p id="background-mode-hint" class="hint">低占用会在识别间歇让出算力。优先速度会缩短等待。</p>
+          </div>
+          <select id="background-mode" disabled aria-describedby="background-mode-hint">
+            <option value="quiet">低占用（默认）</option>
+            <option value="fast">优先速度</option>
+          </select>
+        </div>
+        <p id="mode-status" class="feedback" role="status"></p>
+        <details id="vcl-watch-details" class="disclosure">
+          <summary><span>查看后台任务</span><span id="queue-badge" class="badge" role="status">正在读取…</span></summary>
+        </details>
+        <div class="cache" aria-labelledby="storage-heading">
+          <h3 id="storage-heading">字幕缓存</h3>
+          <p class="hint">列表内的字幕持续保留，移出后保留 30 天。音轨在处理结束后释放。</p>
+          <dl id="cache-summary" class="storage-stats" aria-busy="true">
+            <div><dt>总占用</dt><dd id="cache-total">—</dd></div>
+            <div><dt>列表外占用</dt><dd id="cache-outside">—</dd></div>
+          </dl>
+          <button type="button" id="clear-cache" disabled>清除列表外字幕</button>
+          <p id="cache-status" class="feedback" role="status"></p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="maintenance-heading">
+        <h2 id="maintenance-heading">扩展维护与更新</h2>
+        <div class="field">
+          <p id="reload-hint" class="hint">重新加载会中断当前转录，已保存的分片可用于续跑。</p>
+          <button type="button" id="reload-extension" class="warning-button" aria-describedby="reload-hint">重新加载扩展</button>
+        </div>
+        <p id="store-update-hint" class="hint store-update-hint" hidden>浏览器商店会自动更新此扩展。</p>
+        <details id="windows-update" class="disclosure">
+          <summary><span>手动更新 · ZIP / 脚本 / Git</span></summary>
+          <div class="update-instructions">
+            <h3>Windows ZIP 更新工具（EXE）</h3>
+            <p class="link-row">
+              <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases" target="_blank" rel="noopener">下载新版扩展 ZIP</a>
+              <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe" target="_blank" rel="noopener">下载更新工具</a>
+            </p>
+            <ol>
+              <li>运行更新工具，选择下载的 ZIP 文件。</li>
+              <li>有多个安装条目时，选择平时使用的那一项。工具会覆盖原目录，保留设置和字幕缓存。</li>
+              <li>按提示重新加载原条目，再刷新视频页。从 v0.5.6 或更新版本升级时，浏览器打开且扩展启用，通常会自动重载。</li>
+            </ol>
+            <h3>PowerShell 脚本版</h3>
+            <p class="link-row">
+              <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Links-Update-Windows.ps1" target="_blank" rel="noopener">下载脚本</a>
+              <a href="https://github.com/anchoringpoint/VideoCaptioner-Links/blob/main/scripts/update_browser_extension.ps1" target="_blank" rel="noopener">查看源码</a>
+            </p>
+            <p>将示例路径换成原扩展的 <code>manifest.json</code> 所在目录。</p>
+            <pre tabindex="0" aria-label="PowerShell 更新命令"><code>.\VideoCaptioner-Links-Update-Windows.ps1 -ExtensionDir "D:\扩展\VideoCaptioner-Links"</code></pre>
+            <p>脚本会下载并校验新版 ZIP，备份旧目录。完成后在扩展管理页重新加载原条目，再刷新视频页。</p>
+            <h3>Git 更新</h3>
+            <p><a href="https://github.com/anchoringpoint/VideoCaptioner-Links/blob/main/browser-extension/README.md#开发者更新方式" target="_blank" rel="noopener">查看 Git 更新说明</a></p>
+          </div>
+        </details>
+      </section>
+    </main>
   </body>
 </html>

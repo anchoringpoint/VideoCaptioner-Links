@@ -1,143 +1,78 @@
-#vcl-watch-details summary {
-  cursor: pointer;
-  width: fit-content;
-}
-
 #vcl-watch-manager {
-  --vcl-ink: #153b28;
-  --vcl-accent: #216543;
-  --vcl-border: #dbe8df;
-  border: 1px solid var(--vcl-border);
-  border-radius: 12px;
-  color: var(--vcl-ink);
-  margin-top: 10px;
-  padding-top: 12px;
-}
-
-#vcl-watch-manager button {
-  appearance: none;
-  background: var(--vcl-accent);
-  border: 1px solid transparent;
-  border-radius: 999px;
-  color: white;
-  cursor: pointer;
-  font: inherit;
-  font-weight: 650;
-  min-height: 36px;
-  padding: 6px 14px;
-}
-
-#vcl-watch-manager [hidden] {
-  display: none;
+  border-top: 1px solid var(--line);
 }
 
 #vcl-watch-manager footer,
 #vcl-watch-manager nav {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-}
-
-#vcl-watch-manager nav {
-  padding-top: 0;
-  border-bottom: 1px solid var(--vcl-border);
-}
-
-#vcl-watch-manager footer {
   flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--subtle);
+}
+
+#vcl-watch-manager nav { border-bottom: 1px solid var(--line); }
+#vcl-watch-manager footer {
   justify-content: flex-end;
-  border-top: 1px solid var(--vcl-border);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 9px 9px;
 }
 
-#vcl-watch-manager button.vcl-watch-secondary,
-#vcl-watch-manager button[aria-pressed="false"] {
-  background: #f0f6f2;
-  border-color: var(--vcl-border);
-  color: var(--vcl-ink);
-}
-
-#vcl-watch-manager button:disabled {
-  opacity: .5;
-  cursor: default;
-}
-
-#vcl-watch-manager section {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  min-height: 0;
-}
-
-#vcl-watch-manager section[hidden],
-#vcl-watch-manager [role="status"]:empty,
-#vcl-watch-manager small:empty {
-  display: none;
+#vcl-watch-manager button { min-height: 30px; font-size: 12px; }
+#vcl-watch-manager button[aria-pressed="true"],
+#vcl-watch-manager footer button:not(.vcl-watch-secondary) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 #vcl-watch-manager p {
-  margin: 12px 18px;
-  color: #3d5e4d;
+  margin: 9px 12px;
+  color: var(--muted);
+  font-size: 13px;
 }
+#vcl-watch-manager [role="status"]:empty,
+#vcl-watch-manager small:empty { display: none; }
 
 #vcl-watch-manager ul {
   overflow: auto;
   max-height: 24rem;
-  margin: 0 18px 12px;
+  margin: 0 12px 9px;
   padding: 0;
   list-style: none;
   overscroll-behavior: contain;
 }
-
-#vcl-watch-manager li + li {
-  border-top: 1px solid var(--vcl-border);
-}
+#vcl-watch-manager ul:empty { margin: 0; }
+#vcl-watch-manager li + li { border-top: 1px solid var(--line); }
 
 #vcl-watch-manager label,
 #vcl-watch-manager .vcl-watch-task {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 4px;
+  gap: 10px;
+  padding: 8px 2px;
 }
-
-#vcl-watch-manager label {
-  cursor: pointer;
-}
-
-#vcl-watch-manager .vcl-watch-task {
-  justify-content: space-between;
-}
-
-#vcl-watch-manager li button {
-  flex-shrink: 0;
-}
-
+#vcl-watch-manager label { cursor: pointer; }
+#vcl-watch-manager .vcl-watch-task { justify-content: space-between; }
+#vcl-watch-manager li button { flex-shrink: 0; }
 #vcl-watch-manager input {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   margin: 0;
   flex: 0 0 auto;
-  accent-color: var(--vcl-accent);
+  accent-color: var(--accent);
 }
 
 #vcl-watch-manager strong,
 #vcl-watch-manager a {
-  color: var(--vcl-ink);
-  font-weight: 600;
+  color: var(--ink);
+  font-weight: 620;
   overflow-wrap: anywhere;
 }
-
-#vcl-watch-manager a:hover {
-  text-decoration: underline;
-}
-
 #vcl-watch-manager small {
   display: block;
-  color: #456756;
-  font: 12px/1.5 system-ui, sans-serif;
+  color: var(--muted);
+  font-size: 12px;
 }
-
-#vcl-watch-manager [data-status="error"] small {
-  color: #a0342f;
-}
+#vcl-watch-manager [data-status="error"] small { color: var(--warning); }

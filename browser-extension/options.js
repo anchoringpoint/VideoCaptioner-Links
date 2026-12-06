@@ -3,7 +3,9 @@ const aiAnswerLanguage = document.getElementById("ai-answer-language");
 const automatic = document.getElementById("automatic");
 const automaticStatus = document.getElementById("automatic-status");
 const backgroundMode = document.getElementById("background-mode");
+const modeStatus = document.getElementById("mode-status");
 const cacheSummary = document.getElementById("cache-summary");
+const cacheStatus = document.getElementById("cache-status");
 const clearCache = document.getElementById("clear-cache");
 const reloadExtension = document.getElementById("reload-extension");
 const status = document.getElementById("status");
@@ -13,6 +15,84 @@ let savingAutomatic = false;
 let automaticRevision = 0;
 let savedAiAnswerLanguage = vclDefaultAiAnswerLanguage;
 let answerLanguageRevision = 0;
+
+function feedback(element, message, state = "success") {
+  element.dataset.state = state;
+  element.textContent = message;
+}
+
+function showMetadata() {
+  const {name, version, icons} = chrome.runtime.getManifest();
+  document.getElementById("extension-name").textContent = name;
+  const versionBadge = document.getElementById("extension-version");
+  versionBadge.textContent = `v${version}`;
+  versionBadge.hidden = false;
+  const iconSize = Math.max(...Object.keys(icons ?? {}).map(Number));
+  if (icons?.[iconSize]) document.getElementById("extension-icon").src = chrome.runtime.getURL(icons[iconSize]);
+
+  const id = chrome.runtime.id;
+  const button = document.getElementById("copy-extension-id");
+  const announcement = document.getElementById("copy-id-status");
+  document.getElementById("extension-id").textContent = id;
+  button.disabled = false;
+  let resetCopyLabel;
+  button.addEventListener("click", async () => {
+    clearTimeout(resetCopyLabel);
+    try {
+      await navigator.clipboard.writeText(id);
+      button.textContent = "已复制";
+      button.dataset.state = "copied";
+      announcement.textContent = "扩展 ID 已复制。";
+    } catch {
+      button.textContent = "复制失败";
+      delete button.dataset.state;
+      announcement.textContent = "复制失败，可选中扩展 ID 手动复制。";
+    }
+    resetCopyLabel = setTimeout(() => {
+      button.textContent = "复制 ID";
+      delete button.dataset.state;
+      announcement.textContent = "";
+    }, 1800);
+  });
+}
+
+async function showInstallSource() {
+  const update = document.getElementById("windows-update");
+  let touched = false;
+  update.querySelector("summary").addEventListener("click", () => { touched = true; }, {once: true});
+  try {
+    const info = await chrome.management?.getSelf?.();
+    if (!info) return;
+    const {installType} = info;
+    const badge = document.getElementById("install-source");
+    badge.textContent = {
+      normal: "商店安装", development: "本地开发者模式", sideload: "侧载安装", admin: "组织管理",
+    }[installType] ?? "其他安装方式";
+    badge.hidden = false;
+    if (installType === "normal") document.getElementById("store-update-hint").hidden = false;
+    if (!touched && (installType === "development" || installType === "sideload")) update.open = true;
+  } catch {
+    // Manifest metadata remains available if this browser cannot report the install type.
+  }
+}
+
+async function showWhisper() {
+  const status = document.getElementById("whisper-status");
+  try {
+    const response = await fetch(chrome.runtime.getURL("whisper-model-info.json"));
+    if (!response.ok) throw new Error();
+    const {name, weightBytes, files} = await response.json();
+    const probes = await Promise.all(files.map(file => fetch(chrome.runtime.getURL(file), {method: "HEAD"})));
+    if (!probes.length || !probes.every(probe => probe.ok)) throw new Error();
+    feedback(status, `${name} · 已随扩展安装 · ${size(weightBytes).replace(" ", "\u00a0")}`, "ready");
+  } catch {
+    feedback(status, "本地模型文件缺失，请使用完整发布包。", "missing");
+  }
+}
+
+showMetadata();
+void showInstallSource();
+void showWhisper();
 
 for (const [code, {label}] of vclAiAnswerLanguages) {
   const option = new Option(code === vclDefaultAiAnswerLanguage ? `${label}（默认）` : label, code);
@@ -58,10 +138,10 @@ try {
   if (initialAnswerLanguageRevision === answerLanguageRevision) showAiAnswerLanguage(settings.aiAnswerLanguage);
   backgroundMode.value = backgroundTranscriptionMode === "fast" ? "fast" : "quiet";
 } catch {
-  status.textContent = "无法读取设置。";
+  feedback(status, "无法读取设置。", "error");
   if (savedAutomatic === undefined) {
     automatic.indeterminate = true;
-    automaticStatus.textContent = "无法确认自动转录设置，请刷新选项页。";
+    feedback(automaticStatus, "无法确认自动转录设置，请刷新选项页。", "error");
   }
 }
 language.disabled = false;
@@ -75,10 +155,10 @@ aiAnswerLanguage.addEventListener("change", async () => {
   try {
     await chrome.storage.local.set({aiAnswerLanguage: value});
     if (revision === answerLanguageRevision) showAiAnswerLanguage(value);
-    status.textContent = "AI 回答语言已保存。";
+    feedback(status, "AI 回答语言已保存。");
   } catch {
     aiAnswerLanguage.value = savedAiAnswerLanguage;
-    status.textContent = "设置保存失败，请重试。";
+    feedback(status, "设置保存失败，请重试。", "error");
   } finally {
     aiAnswerLanguage.disabled = false;
   }
@@ -87,9 +167,9 @@ aiAnswerLanguage.addEventListener("change", async () => {
 language.addEventListener("change", async () => {
   try {
     await chrome.storage.local.set({transcriptionLanguage: language.value});
-    status.textContent = "设置已保存。";
+    feedback(status, "设置已保存。");
   } catch {
-    status.textContent = "设置保存失败，请重试。";
+    feedback(status, "设置保存失败，请重试。", "error");
   }
 });
 
@@ -103,10 +183,10 @@ automatic.addEventListener("change", async () => {
   try {
     await chrome.storage.local.set({watchLaterAuto: checked});
     if (revision === automaticRevision) showSavedAutomatic(checked);
-    automaticStatus.textContent = savedAutomatic ? "自动转录已开启。" : "自动转录已关闭。";
+    feedback(automaticStatus, savedAutomatic ? "自动转录已开启。" : "自动转录已关闭。");
   } catch {
     automatic.checked = savedAutomatic;
-    automaticStatus.textContent = "设置保存失败，请重试。";
+    feedback(automaticStatus, "设置保存失败，请重试。", "error");
   } finally {
     savingAutomatic = false;
     automatic.disabled = false;
@@ -116,9 +196,9 @@ automatic.addEventListener("change", async () => {
 backgroundMode.addEventListener("change", async () => {
   try {
     await chrome.storage.local.set({backgroundTranscriptionMode: backgroundMode.value});
-    status.textContent = "后台转录模式已保存，下一个任务生效。";
+    feedback(modeStatus, "后台转录模式已保存，下一个任务生效。");
   } catch {
-    status.textContent = "设置保存失败，请重试。";
+    feedback(modeStatus, "设置保存失败，请重试。", "error");
   }
 });
 
@@ -130,15 +210,19 @@ function size(bytes) {
 
 async function updateCache(clear = false) {
   clearCache.disabled = true;
+  cacheSummary.setAttribute("aria-busy", "true");
+  if (clear) feedback(cacheStatus, "正在清理列表外的字幕…");
   try {
     const result = await chrome.runtime.sendMessage({type: clear ? "vcl-cache-clear" : "vcl-cache-stats"});
     if (!result || result.error) throw new Error(result?.error || "无法读取字幕缓存。");
-    cacheSummary.textContent = `约占用 ${size(result.totalBytes)}，列表外约 ${size(result.outsideBytes)}`;
-    if (clear) status.textContent = "已清除列表外的字幕。";
+    document.getElementById("cache-total").textContent = size(result.totalBytes);
+    document.getElementById("cache-outside").textContent = size(result.outsideBytes);
+    if (clear) feedback(cacheStatus, "已清除列表外的字幕。");
   } catch (error) {
-    status.textContent = error.message;
+    feedback(cacheStatus, error.message, "error");
   } finally {
     clearCache.disabled = false;
+    cacheSummary.setAttribute("aria-busy", "false");
   }
 }
 

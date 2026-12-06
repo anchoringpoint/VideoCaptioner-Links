@@ -8,6 +8,7 @@
   }
 
   const details = document.getElementById("vcl-watch-details");
+  const badge = document.getElementById("queue-badge");
   const manager = element("div");
   manager.id = "vcl-watch-manager";
   const tabs = element("nav");
@@ -44,6 +45,51 @@
   let refreshTimer;
   let listRequest = 0;
   let queueRequest = 0;
+  let badgeRequest = 0;
+
+  function showBadge(queue, autoEnabled, lastSync) {
+    let running = 0;
+    let waiting = 0;
+    let paused = 0;
+    let failed = 0;
+    let ready = 0;
+    for (const task of queue) {
+      if (task.source === "site") continue;
+      if (task.status === "running") running += 1;
+      if (task.status === "queued") {
+        if (!task.automatic || (autoEnabled && lastSync?.ok !== false)) waiting += 1;
+        else paused += 1;
+      }
+      if (task.status === "error") failed += 1;
+      if (task.status === "ready") ready += 1;
+    }
+    const active = [
+      running ? `进行中 ${running}` : "",
+      waiting ? `排队 ${waiting}` : "",
+      failed ? `失败 ${failed}` : "",
+    ].filter(Boolean).join(" · ");
+    const label = active || (paused ? `已暂停 ${paused}` : lastSync?.ok === false ? "未同步"
+      : ready ? `已完成 ${ready}` : "暂无任务");
+    badge.dataset.state = failed ? "warning" : active ? "active" : "";
+    if (badge.textContent !== label) badge.textContent = label;
+  }
+
+  async function refreshBadge() {
+    const generation = ++badgeRequest;
+    try {
+      const {watchLaterQueue = [], watchLaterAuto, watchLaterSync} = await chrome.storage.local.get([
+        "watchLaterQueue", "watchLaterAuto", "watchLaterSync",
+      ]);
+      if (generation === badgeRequest && !details.open) {
+        showBadge(watchLaterQueue, watchLaterAuto !== false, watchLaterSync);
+      }
+    } catch {
+      if (generation === badgeRequest && !details.open) {
+        badge.textContent = "状态暂不可用";
+        badge.dataset.state = "warning";
+      }
+    }
+  }
 
   async function request(action, data = {}) {
     const result = await chrome.runtime.sendMessage({type: `vcl-watch-later-${action}`, ...data});
@@ -201,6 +247,7 @@
 
   function renderQueue(queue) {
     latestQueue = queue;
+    showBadge(queue, automatic, sync);
     queue = queue.filter(task => task.source !== "site");
     const ids = new Set(queue.map(task => task.id));
     for (const [id, row] of jobRows) {
@@ -255,7 +302,11 @@
         applyState(state);
       }
     } catch (error) {
-      if (generation === queueRequest && details.open) queueError.textContent = error.message;
+      if (generation === queueRequest && details.open) {
+        queueError.textContent = error.message;
+        badge.textContent = "状态暂不可用";
+        badge.dataset.state = "warning";
+      }
     }
   }
 
@@ -273,11 +324,21 @@
     updateSelection();
   });
   tab("queue");
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes.watchLaterQueue || changes.watchLaterAuto || changes.watchLaterSync)) {
+      if (details.open) void loadQueue();
+      else void refreshBadge();
+    }
+  });
   details.addEventListener("toggle", () => {
     clearInterval(refreshTimer);
-    if (!details.open) return;
+    if (!details.open) {
+      void refreshBadge();
+      return;
+    }
     void loadList();
     void loadQueue();
     refreshTimer = setInterval(loadQueue, 2000);
   });
+  void refreshBadge();
 })();
