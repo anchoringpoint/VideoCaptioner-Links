@@ -5,6 +5,7 @@
   const syncAlarm = "vcl-watch-later-sync";
   const optionsPage = chrome.runtime.getURL("options.html");
   const retryMinutes = [1, 5, 30, 120, 1440];
+  const PARTIAL_TRANSCRIPTION_MESSAGE = "部分片段识别失败或出现重复，请重试以获取完整字幕。";
   const SUBTITLE_LOOKUP_TIMEOUT_MS = 25_000;
   const WATCH_LATER_OPEN_SYNC_MS = 15_000;
   const subtitleLookups = new Map();
@@ -242,7 +243,7 @@
       if (task) {
         if (state.phase === "error" || state.storageWarning || partial) {
           updateTask(task, "error", state.message || state.storageWarning
-            || "部分片段识别失败或出现重复，请重试以获取完整字幕。");
+            || PARTIAL_TRANSCRIPTION_MESSAGE);
         } else {
           updateTask(task, "ready");
           task.source = job.language;
@@ -589,6 +590,21 @@
     await syncWatchLater();
   }
 
+  function retryPartialTranscriptionsAfterUpdate() {
+    return serialQueue(async () => {
+      const queue = await readQueue();
+      const retry = queue.filter(task => task.automatic && task.status === "error"
+        && task.message === PARTIAL_TRANSCRIPTION_MESSAGE);
+      if (!retry.length) return;
+      for (const task of retry) {
+        updateTask(task, "queued");
+        delete task.failures;
+        delete task.retryAt;
+      }
+      await saveQueue(queue);
+    });
+  }
+
   function syncOnWatchLaterOpen(address) {
     if (!address || !vclWatchLaterPage(new URL(address))) return;
     const now = Date.now();
@@ -609,7 +625,12 @@
     if (alarm.name === syncAlarm) void startWatching().catch(() => {});
   });
   chrome.runtime.onStartup.addListener(() => { void startWatching().catch(() => {}); });
-  chrome.runtime.onInstalled.addListener(() => { void startWatching().catch(() => {}); });
+  chrome.runtime.onInstalled.addListener(details => {
+    const upgraded = details.reason === "update" && details.previousVersion
+      && details.previousVersion !== chrome.runtime.getManifest().version;
+    const prepare = upgraded ? retryPartialTranscriptionsAfterUpdate() : Promise.resolve();
+    void prepare.then(startWatching, startWatching).catch(() => {});
+  });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && (changes.watchLaterAuto || changes.transcriptionLanguage)) {
       void startWatching().catch(() => {});

@@ -1,4 +1,4 @@
-import {env, pipeline, StoppingCriteria} from "./vendor/transformers.min.js";
+import {env, LogitsProcessor, LogitsProcessorList, pipeline} from "./vendor/transformers.min.js";
 
 const MODEL = "Xenova/whisper-base";
 export const WINDOW_SECONDS = 29;
@@ -28,11 +28,16 @@ export function loadModel(maxThreads = 4) {
   });
 }
 
-class RepeatStop extends StoppingCriteria {
+class RepeatStop extends LogitsProcessor {
   triggered = false;
 
-  _call(sequences) {
-    return sequences.map(tokens => {
+  constructor(eosTokenId) {
+    super();
+    this.eosTokenId = eosTokenId;
+  }
+
+  _call(sequences, logits) {
+    for (const [index, tokens] of sequences.entries()) {
       for (let period = 1; period <= 16; period += 1) {
         const span = Math.max(4, Math.ceil(18 / period)) * period;
         if (tokens.length < span) continue;
@@ -42,11 +47,14 @@ class RepeatStop extends StoppingCriteria {
         }
         if (offset === span) {
           this.triggered = true;
-          return true;
+          const scores = logits[index].data;
+          scores.fill(-Infinity);
+          scores[this.eosTokenId] = 0;
+          break;
         }
       }
-      return false;
-    });
+    }
+    return logits;
   }
 }
 
@@ -58,13 +66,18 @@ function collapseLoops(text) {
 
 export async function recognizeSegment(model, clip, language, signal, onRetry = () => {}) {
   const format = {language, task: "transcribe", return_timestamps: false};
+  const endTokens = model.model.generation_config?.eos_token_id ?? model.model.config.eos_token_id;
+  const eosToken = Array.isArray(endTokens) ? endTokens[0] : endTokens;
   let partial = "";
   for (const [attempt, window] of RECOGNITION_WINDOWS.entries()) {
     signal?.throwIfAborted();
     if (attempt) await onRetry();
-    const stop = new RepeatStop();
+    // Transformers.js 4.3.2 forwards logits_processor but drops stopping_criteria for Whisper.
+    const stop = new RepeatStop(eosToken);
+    const processors = new LogitsProcessorList();
+    processors.push(stop);
     try {
-      const output = (await model(clip, {...format, ...window, stopping_criteria: stop})).text.trim();
+      const output = (await model(clip, {...format, ...window, logits_processor: processors})).text.trim();
       const text = collapseLoops(output);
       if (!stop.triggered && text === output && (text || !attempt)) return {text, incomplete: false};
       // A very short window can lose context. Keep the earlier text if both retries still loop.
