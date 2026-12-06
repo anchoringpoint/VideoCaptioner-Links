@@ -2,17 +2,19 @@ import {loadModel, recognizeSegment} from "./whisper.js";
 
 let model;
 
-// Keep Whisper's overlapping windows intact and throttle generation between them.
-function paceGeneration(model) {
-  const generate = model.generate.bind(model);
-  let nextWindowAt = 0;
-  model.generate = async (...args) => {
+let nextWindowAt = 0;
+
+// Report each overlapping Whisper window and throttle between windows in low-usage mode.
+function trackGeneration(generate, lowUsage, step) {
+  let window = 0;
+  return async (...args) => {
+    window += 1;
     const waitMs = Math.ceil(nextWindowAt - performance.now());
-    if (waitMs > 0) {
-      postMessage({step: "cooling", waitMs});
+    if (lowUsage && waitMs > 0) {
+      postMessage({step: "cooling", window, waitMs});
       await new Promise(resolve => setTimeout(resolve, waitMs));
     }
-    postMessage({step: "recognizing"});
+    postMessage({step, window});
     const started = performance.now();
     try {
       return await generate(...args);
@@ -30,13 +32,20 @@ self.onmessage = async ({data: {samples, language, threads, lowUsage}}) => {
     if (!model) {
       postMessage({step});
       model = await loadModel(threads);
-      if (lowUsage) paceGeneration(model.model);
     }
     step = "recognizing";
     postMessage({step});
-    const result = await recognizeSegment(model, samples, language, undefined, () => {
-      postMessage({step: "retrying"});
-    });
+    const generate = model.model.generate;
+    model.model.generate = trackGeneration(generate.bind(model.model), lowUsage, step);
+    let result;
+    try {
+      result = await recognizeSegment(model, samples, language, undefined, () => {
+        model.model.generate = trackGeneration(generate.bind(model.model), lowUsage, "retrying");
+        postMessage({step: "retrying"});
+      });
+    } finally {
+      model.model.generate = generate;
+    }
     postMessage({result});
   } catch (error) {
     console.warn("VideoCaptioner inference worker:", error);

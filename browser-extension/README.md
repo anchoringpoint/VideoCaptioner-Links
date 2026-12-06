@@ -1,6 +1,6 @@
 # VideoCaptioner Links 浏览器扩展
 
-[下载 Chrome / Edge 扩展 v0.5.11](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.11) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
+[下载 Chrome / Edge 扩展 v0.5.12](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.12) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
 
 在 B 站或 YouTube 视频页，点击播放器左侧的「复制字幕给 AI」。左侧空间不足时，按钮会放在播放器下方靠左。复制内容包含视频标题、可获取的简介和字幕，最后一行默认是「用简体中文回答」。点击工具栏里的扩展图标，可在「AI 回答语言」选择 English、繁體中文、日本語等选项，下次复制时就会使用新的提示语。
 
@@ -22,7 +22,7 @@ VideoCaptioner Links 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIF
 
 关闭 B 站标签页后，队列会在浏览器后台继续处理。退出浏览器会暂停处理，重新启动后未完成的视频会重新处理。
 
-后台转录默认使用「低占用」模式。识别在单个 CPU 线程上运行，并在识别窗口之间留出休息时间。可以在扩展选项切换到「优先速度」，从下一项后台任务生效。
+后台转录默认使用「低占用」模式，优先下载码率较低的 B 站 AAC 音轨。识别在单个 CPU 线程上运行，并在识别窗口之间留出休息时间。可以在扩展选项切换到「优先速度」，从下一项后台任务生效。
 
 ### 存储管理
 
@@ -36,11 +36,11 @@ VideoCaptioner Links 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIF
 2. 页面显示分段识别进度，并在识别一段后估算剩余时间。完成后再次点击「复制字幕给 AI」。等待时可以暂停视频，也可以切换到其他标签页。
 3. B 站默认中文，YouTube 默认英语。可以在扩展「选项」中切换语言。
 
-需要桌面版 Chrome 116 或同等 Chromium 版本。扩展会转录整个音轨，B 站分 P 视频处理当前分 P。从播放页直接开始的任务会在切换视频或关闭播放页时取消。模型和临时音轨留在本机。
+需要桌面版 Chrome 116 或同等 Chromium 版本。扩展会转录整个音轨，B 站分 P 视频处理当前分 P。从播放页直接开始的任务会在切换视频或关闭播放页时取消。模型和临时音轨留在本机。单条音轨超过 192 MiB 时，可复制原视频链接到桌面版转录。
 
 YouTube 优先读取站内字幕，并支持播放器提供直接下载地址的音轨或带音频的 MP4。只提供 SABR 分段播放流的视频可以复制原视频链接到 VideoCaptioner 桌面版，点击「获取字幕」，由 yt-dlp 下载后转录。
 
-从播放页主动开始的转录和后台的「优先速度」模式支持最多四个 CPU 线程。B 站优先下载码率较高的 AAC 音轨。检测到字幕陷入重复时，扩展会缩短窗口重识别，并提示仍可能漏句的段落。
+从播放页主动开始的转录和后台的「优先速度」模式支持最多四个 CPU 线程，并优先下载码率较高的 B 站 AAC 音轨。检测到字幕陷入重复时，扩展会缩短窗口重识别，并提示仍可能漏句的段落。
 
 ## 初次安装到 Chrome 或 Edge
 

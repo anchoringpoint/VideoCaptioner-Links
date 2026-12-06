@@ -1,6 +1,7 @@
 (() => {
   const LABEL = "复制字幕给 AI";
   const BACKGROUND_REPLY_TIMEOUT_MS = 28_000;
+  const WATCH_LATER_ITEM = ".action-list-item-wrap, .actionlist-item-inner";
   const root = document.createElement("div");
   root.id = "vcl-copy-control";
   const copy = document.createElement("button");
@@ -26,37 +27,74 @@
   root.append(copy, copyLink, cancel, progress, status, metrics);
 
   let displayedKey = "";
+  let watchLaterSelection;
   let activeRequest;
   let offerTranscription = false;
   let jobPhase;
-  let recordedText;
+  let recordedSubtitle;
   let resultWarning;
   let scheduled = false;
   let playerAnchor;
   const playerResize = new ResizeObserver(scheduleRefresh);
 
   function currentVideo() {
-    return vclVideoPage(location.href);
+    const video = vclVideoPage(location.href);
+    if (!watchLaterSelection) return video;
+    if (vclWatchLaterPage(new URL(location.href))
+      && (!video || (watchLaterSelection.target
+        ? !matchesWatchLaterTarget(video, watchLaterSelection.target)
+        : video.key === watchLaterSelection.previousKey))) return null;
+    watchLaterSelection = undefined;
+    return video;
+  }
+
+  function matchesWatchLaterTarget(video, target) {
+    if (video.url === target.url) return true;
+    // Watch Later addresses can include both the BV and AV identifiers.
+    const page = new URL(location.href);
+    const aid = page.searchParams.get("oid") || page.searchParams.get("aid");
+    const alias = aid && `av${aid.replace(/^av/, "")}`;
+    const targetUrl = new URL(target.url);
+    const id = targetUrl.pathname.split("/")[2];
+    return (id === alias || id === page.searchParams.get("bvid"))
+      && targetUrl.search === new URL(video.url).search;
+  }
+
+  function watchLaterTarget(event, item, part) {
+    const link = event.target.closest("a[href]");
+    const linked = vclVideoPage(link?.href);
+    if (linked?.site === "bilibili" && (!part || new URL(linked.url).search)) return linked;
+    const storedId = item?.getAttribute("data-key") || item?.getAttribute("data-bvid");
+    if (!/^(?:BV[0-9A-Za-z]+|av[1-9]\d*)$/.test(storedId ?? "")) return null;
+    const parts = part?.parentElement.querySelectorAll(":scope > .multip-list-item");
+    const number = parts ? Array.from(parts).indexOf(part) + 1 : 1;
+    return vclVideoPage(`https://www.bilibili.com/video/${storedId}/?p=${number}`);
   }
 
   async function sendBackground(message) {
     return chrome.runtime.sendMessage(message);
   }
 
-  function rememberSubtitle(result) {
-    const fallback = currentMetadata();
-    recordedText = formatVideo({
-      title: result.title || fallback.title, description: result.description || fallback.description,
-      transcript: result.transcript,
-    });
+  function rememberSubtitle(result, video) {
+    if (!video) return;
+    const fallback = video.watchLater ? {} : currentMetadata();
+    recordedSubtitle = {
+      key: video.key,
+      text: formatVideo({
+        title: result.title ?? fallback.title, description: result.description ?? fallback.description,
+        transcript: result.transcript,
+      }),
+    };
   }
 
-  async function copyRecorded() {
+  async function copyRecorded(video) {
+    const record = recordedSubtitle;
+    if (record?.key !== video.key) return;
     try {
-      if (!await copySubtitleText(recordedText, currentVideo()?.key)) return;
+      if (!await copySubtitleText(record.text, video.key) || currentVideo()?.key !== video.key) return;
       status.textContent = resultWarning ? `已复制部分字幕。 ${resultWarning}` : "已复制，可粘贴到 AI Chat。";
     } catch {
-      status.textContent = "请让视频标签页保持在前台，然后重试。";
+      if (currentVideo()?.key === video.key) status.textContent = "请让视频标签页保持在前台，然后重试。";
     }
   }
 
@@ -68,11 +106,11 @@
       if (result.saved) {
         if (jobPhase === "queued") showJob({phase: "ready", ...result.saved});
         else {
-          rememberSubtitle(result.saved);
+          rememberSubtitle(result.saved, video);
           resultWarning = undefined;
         }
-      } else if (invalidate && recordedText) {
-        recordedText = undefined;
+      } else if (invalidate && recordedSubtitle) {
+        recordedSubtitle = undefined;
         resultWarning = undefined;
         status.textContent = "";
       } else if (jobPhase === "queued" && !result.queued) {
@@ -84,26 +122,27 @@
   function refresh() {
     scheduled = false;
     const video = currentVideo();
-    const key = video?.key ?? "";
+    const page = watchLaterSelection ? {site: "bilibili", watchLater: true} : video;
+    const key = watchLaterSelection ? null : video?.key ?? "";
     if (key !== displayedKey) {
       displayedKey = key;
       activeRequest?.abort();
       activeRequest = undefined;
       offerTranscription = false;
-      copy.disabled = false;
+      copy.disabled = Boolean(watchLaterSelection);
       copy.textContent = LABEL;
-      copyLink.hidden = !video?.watchLater;
+      copyLink.hidden = !page?.watchLater;
       cancel.hidden = true;
       jobPhase = undefined;
-      recordedText = undefined;
+      recordedSubtitle = undefined;
       resultWarning = undefined;
-      status.textContent = "";
+      status.textContent = watchLaterSelection ? "正在切换视频，地址更新后可复制字幕。" : "";
       metrics.textContent = "";
       progress.hidden = true;
       void sendBackground({type: "vcl-video-navigated"}).catch(() => {});
       if (video) void loadLocalSubtitle(video);
     }
-    const anchor = video && (document.querySelector(video.site === "youtube"
+    const anchor = page && (document.querySelector(page.site === "youtube"
       ? "ytd-watch-flexy #player, ytd-watch-flexy #player-container-outer, ytd-player"
       : "#playerWrap, #bilibili-player, .bpx-player-container") ?? document.querySelector("video"));
     if (anchor !== playerAnchor) {
@@ -111,8 +150,8 @@
       if (anchor) playerResize.observe(anchor);
       playerAnchor = anchor;
     }
-    if (video) {
-      if (video.watchLater) copyLink.hidden = false;
+    if (page) {
+      if (page.watchLater) copyLink.hidden = false;
       placeControls(anchor);
     }
     else root.remove();
@@ -272,6 +311,7 @@
       const estimate = seconds >= 60 ? `${Math.ceil(seconds / 60)} 分钟` : `${seconds} 秒`;
       metrics.textContent = [
         `已处理 ${message.completed}/${message.total} 段`,
+        message.window ? `当前段第 ${message.window} 个识别窗口` : "",
         message.failed ? `${message.failed} 段失败` : "",
         seconds > 0 ? `约剩 ${estimate}` : "",
       ].filter(Boolean).join(" · ");
@@ -282,7 +322,7 @@
 
   function showJob(message) {
     jobPhase = message.phase;
-    if (jobPhase === "ready") rememberSubtitle(message);
+    if (jobPhase === "ready") rememberSubtitle(message, currentVideo());
     const foreground = ["resolving", "downloading", "processing"].includes(jobPhase);
     copy.disabled = foreground || ["checking", "priority", "queued"].includes(jobPhase);
     copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
@@ -359,7 +399,7 @@
     if (currentVideo()?.key !== video.key || result?.ok) return;
     if (result?.saved) {
       showJob({phase: "ready", ...result.saved});
-      if (copySaved) await copyRecorded();
+      if (copySaved) await copyRecorded(video);
     } else if (result?.queued) {
       showJob({phase: "queued", running: result.queued === "running"});
       void loadLocalSubtitle(video);
@@ -382,10 +422,12 @@
   });
 
   copy.addEventListener("click", async () => {
+    // pushState can change the address before the next scheduled refresh.
+    if ((currentVideo()?.key ?? (watchLaterSelection ? null : "")) !== displayedKey) refresh();
     const video = currentVideo();
     if (!video || copy.disabled) return;
-    if (recordedText) {
-      await copyRecorded();
+    if (recordedSubtitle?.key === video.key) {
+      await copyRecorded(video);
       return;
     }
     if (video.site === "bilibili") {
@@ -428,7 +470,7 @@
   });
 
   copyLink.addEventListener("click", async () => {
-    const video = currentVideo();
+    const video = currentVideo() ?? watchLaterSelection?.target;
     if (!video) return;
     try {
       await navigator.clipboard.writeText(video.url);
@@ -438,12 +480,37 @@
     }
   });
 
+  document.addEventListener("click", event => {
+    const video = vclVideoPage(location.href);
+    if (!video?.watchLater || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+      || !(event.target instanceof Element)) return;
+    const item = event.target.closest(WATCH_LATER_ITEM);
+    const part = event.target.closest(".multip-list-item");
+    const entryClick = item && (part || item.contains(event.target.closest(".main")))
+      && !event.target.closest(".del-btn, a[target='_blank']");
+    const playerSwitch = event.target.closest(".bpx-player-ctrl-prev, .bpx-player-ctrl-next");
+    if (!entryClick && (!playerSwitch || playerSwitch.matches(".bpx-state-disabled, [aria-disabled='true'], :disabled"))) return;
+    const target = entryClick ? watchLaterTarget(event, item, part) : null;
+    if (target && matchesWatchLaterTarget(video, target)) {
+      if (watchLaterSelection) {
+        watchLaterSelection = undefined;
+        refresh();
+      }
+      return;
+    }
+    if (!target && part?.classList.contains("multip-list-item-active")) return;
+    watchLaterSelection = {previousKey: video.key, target};
+    refresh();
+    void sendBackground({type: "vcl-cancel-transcription", url: video.url}).catch(() => {});
+  }, {capture: true});
+
   const observer = new MutationObserver(scheduleRefresh);
   observer.observe(document.body, {childList: true, subtree: true});
   document.addEventListener("yt-navigate-finish", scheduleRefresh);
   document.addEventListener("fullscreenchange", scheduleRefresh);
   window.addEventListener("popstate", scheduleRefresh);
   window.addEventListener("hashchange", scheduleRefresh);
+  window.navigation?.addEventListener("currententrychange", scheduleRefresh);
   window.addEventListener("scroll", scheduleRefresh, {capture: true, passive: true});
   window.addEventListener("resize", scheduleRefresh);
   refresh();

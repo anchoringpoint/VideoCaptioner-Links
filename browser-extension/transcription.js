@@ -142,7 +142,11 @@
           return {ready: true, source: "site"};
         }
       }
-      const media = part ? await bilibiliAudio(part) : await youtubeAudio(tabId, video);
+      const {backgroundTranscriptionMode} = queued
+        ? await chrome.storage.local.get("backgroundTranscriptionMode").catch(() => ({})) : {};
+      const lowUsage = Boolean(queued) && backgroundTranscriptionMode !== "fast";
+      if (task.canceled) return {canceled: true};
+      const media = part ? await bilibiliAudio(part, lowUsage) : await youtubeAudio(tabId, video);
       if (task.canceled) return {canceled: true};
       if (!await hasJobPage()) {
         await chrome.offscreen.createDocument({
@@ -151,12 +155,10 @@
         });
       }
       if (video.site === "bilibili") await audioReferer(media.urls);
-      const {backgroundTranscriptionMode} = queued
-        ? await chrome.storage.local.get("backgroundTranscriptionMode").catch(() => ({})) : {};
       if (task.canceled) return {canceled: true};
       const response = await jobPage("start", {
         id: task.id, tabId, url: video.url, media, language, cacheKeys, queued: Boolean(queued),
-        lowUsage: Boolean(queued) && backgroundTranscriptionMode !== "fast",
+        lowUsage,
       });
       if (response !== true) throw new Error("无法启动本地转录，请稍后重试。");
       return {ok: true};

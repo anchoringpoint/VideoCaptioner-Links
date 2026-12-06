@@ -81,12 +81,14 @@ async function bilibiliPart(pageUrl, signal) {
   return {query, cid, title, description: video.desc, video, pageNumber, cacheKeys};
 }
 
-async function bilibiliAudio(part) {
+async function bilibiliAudio(part, lowUsage = false) {
   const {query, cid, title, description} = part;
   const playback = await apiData("/x/player/playurl", {...query, cid, fnval: 16, qn: 16}, "include");
   const tracks = (Array.isArray(playback.dash?.audio) ? playback.dash.audio : [])
-    .filter(track => (track.mimeType ?? track.mime_type) === "audio/mp4" || /^mp4a\./.test(track.codecs ?? ""))
-    .sort((a, b) => b.bandwidth - a.bandwidth);
+    .filter(track => (track?.mimeType ?? track?.mime_type) === "audio/mp4" || /^mp4a\./.test(track?.codecs ?? ""))
+    .sort((a, b) => lowUsage
+      ? (Number(a.bandwidth) || Infinity) - (Number(b.bandwidth) || Infinity)
+      : b.bandwidth - a.bandwidth);
   const urls = [];
   for (const track of tracks) {
     const mirrors = track.backupUrl ?? track.backup_url;

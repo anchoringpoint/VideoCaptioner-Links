@@ -1,7 +1,9 @@
 const SAMPLE_RATE = 16_000;
 // Three 29-second Whisper windows with 8 seconds of overlap.
 const SEGMENT_SAMPLES = 71 * SAMPLE_RATE;
-const MIN_INFERENCE_TIMEOUT_MS = 120_000;
+const INFERENCE_STEP_TIMEOUT_MS = 120_000;
+const MAX_AUDIO_DOWNLOAD_BYTES = 192 * 1024 * 1024;
+const AUDIO_TOO_LARGE = "音轨超过扩展的 192 MB 下载上限。可复制原视频链接，用桌面版转录。";
 let active;
 let paused;
 
@@ -69,12 +71,14 @@ async function downloadTrack(job, url) {
         total = response.headers.get("content-encoding") ? undefined
           : Number(response.headers.get("content-length")) || undefined;
       }
+      if (total > MAX_AUDIO_DOWNLOAD_BYTES) throw new Error(AUDIO_TOO_LARGE);
 
       const previous = received;
       const reader = response.body.getReader();
       while (true) {
         const {done, value} = await reader.read();
         if (done) break;
+        if (received + value.byteLength > MAX_AUDIO_DOWNLOAD_BYTES) throw new Error(AUDIO_TOO_LARGE);
         resetTimeout();
         parts.push(value);
         received += value.byteLength;
@@ -131,7 +135,7 @@ function hasSpeechInput(samples) {
   return samples.length > 0 && energy / samples.length > 1e-6;
 }
 
-function infer(worker, samples, job, threads, timeoutMs, onStep) {
+function infer(worker, samples, job, threads, onStep) {
   const {signal} = job.controller;
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
@@ -147,14 +151,15 @@ function infer(worker, samples, job, threads, timeoutMs, onStep) {
     const abort = () => end(undefined, signal.reason);
     const restartTimer = (restMs = 0) => {
       clearTimeout(timer);
-      timer = setTimeout(() => end(undefined, new DOMException("单段转录超时。", "TimeoutError")), timeoutMs + restMs);
+      timer = setTimeout(() => end(undefined, new DOMException("单段转录超时。", "TimeoutError")),
+        INFERENCE_STEP_TIMEOUT_MS + restMs);
     };
     restartTimer();
     signal.addEventListener("abort", abort, {once: true});
     worker.onmessage = ({data}) => {
       if (data.step) {
-        if (job.lowUsage) restartTimer(data.step === "cooling" ? data.waitMs : 0);
-        onStep(data.step);
+        restartTimer(data.step === "cooling" ? data.waitMs : 0);
+        onStep(data.step, data.window);
       } else if (data.error) {
         end(undefined, new Error(data.error, {cause: data.loading ? "model" : undefined}));
       } else {
@@ -178,26 +183,21 @@ async function recognize(job, samples) {
   let failed = 0;
   let incomplete = 0;
   let inferenceMs = 0;
-  let slowestMs = 0;
   let threads = job.lowUsage ? 1 : 4;
   let worker;
 
-  function update(completed, step = "recognizing") {
+  function update(completed, step = "recognizing", window) {
     const processed = Math.min(completed * SEGMENT_SAMPLES, samples.length);
     const remainingSeconds = inferenceMs && processed
       ? Math.ceil(inferenceMs * (samples.length - processed) / (1000 * processed))
       : undefined;
-    return report(job, {phase: "processing", step, completed, total, failed, remainingSeconds});
+    return report(job, {phase: "processing", step, window, completed, total, failed, remainingSeconds});
   }
 
   async function process(clip, index) {
     worker ??= new Worker("inference-worker.js", {type: "module"});
-    const startedAt = performance.now();
     try {
-      const result = await infer(worker, clip, job, threads,
-        Math.max(MIN_INFERENCE_TIMEOUT_MS, slowestMs * 4), step => { void update(index, step); });
-      slowestMs = Math.max(slowestMs, performance.now() - startedAt);
-      return result;
+      return await infer(worker, clip, job, threads, (step, window) => { void update(index, step, window); });
     } catch (error) {
       worker.terminate();
       worker = undefined;

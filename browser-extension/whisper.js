@@ -3,6 +3,11 @@ import {env, pipeline, StoppingCriteria} from "./vendor/transformers.min.js";
 const MODEL = "Xenova/whisper-base";
 export const WINDOW_SECONDS = 29;
 export const STRIDE_SECONDS = 4;
+const RECOGNITION_WINDOWS = [
+  {chunk_length_s: WINDOW_SECONDS, stride_length_s: STRIDE_SECONDS},
+  {chunk_length_s: 14, stride_length_s: 2, no_repeat_ngram_size: 8},
+  {chunk_length_s: 10, stride_length_s: 2, no_repeat_ngram_size: 6},
+];
 
 env.allowLocalModels = true;
 env.allowRemoteModels = false;
@@ -52,28 +57,23 @@ function collapseLoops(text) {
 }
 
 export async function recognizeSegment(model, clip, language, signal, onRetry = () => {}) {
-  const stop = new RepeatStop();
   const format = {language, task: "transcribe", return_timestamps: false};
-  const first = (await model(clip, {
-    ...format, chunk_length_s: WINDOW_SECONDS, stride_length_s: STRIDE_SECONDS, stopping_criteria: stop,
-  })).text.trim();
-  const cleanedFirst = collapseLoops(first);
-  if (!stop.triggered && first === cleanedFirst) return {text: first, incomplete: false};
-
-  signal?.throwIfAborted();
-  await onRetry();
-  try {
-    const retry = new RepeatStop();
-    const second = (await model(clip, {
-      ...format, chunk_length_s: 14, stride_length_s: 2, no_repeat_ngram_size: 8, stopping_criteria: retry,
-    })).text.trim();
-    if (second) {
-      const cleaned = collapseLoops(second);
-      return {text: cleaned, incomplete: retry.triggered || cleaned !== second};
-    }
-  } catch (error) {
+  let partial = "";
+  for (const [attempt, window] of RECOGNITION_WINDOWS.entries()) {
     signal?.throwIfAborted();
-    console.warn("VideoCaptioner short-window transcription:", error);
+    if (attempt) await onRetry();
+    const stop = new RepeatStop();
+    try {
+      const output = (await model(clip, {...format, ...window, stopping_criteria: stop})).text.trim();
+      const text = collapseLoops(output);
+      if (!stop.triggered && text === output && (text || !attempt)) return {text, incomplete: false};
+      // A very short window can lose context. Keep the earlier text if both retries still loop.
+      if (text && (attempt < 2 || !partial)) partial = text;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!attempt) throw error;
+      console.warn("VideoCaptioner short-window transcription:", error);
+    }
   }
-  return {text: cleanedFirst, incomplete: true};
+  return {text: partial, incomplete: true};
 }

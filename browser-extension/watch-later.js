@@ -158,8 +158,14 @@
       }
       if (state?.completed !== undefined) {
         const minutes = Math.ceil(state.remainingSeconds / 60);
-        const step = state.step === "cooling" ? "低占用等待" : "识别语音";
-        return `${step} · ${state.completed}/${state.total} 段${minutes > 0 ? ` · 约剩 ${minutes} 分钟` : ""}`;
+        const step = {
+          cooling: "低占用等待", loading: "加载模型", retrying: "短段重识别", recovering: "超时重试",
+        }[state.step] ?? "识别语音";
+        return [
+          `${step} · ${state.completed}/${state.total} 段`,
+          state.window ? `当前段第 ${state.window} 个识别窗口` : "",
+          minutes > 0 ? `约剩 ${minutes} 分钟` : "",
+        ].filter(Boolean).join(" · ");
       }
       if (state?.step === "decoding") return "正在解码音轨";
       return "正在查找字幕和音轨";
