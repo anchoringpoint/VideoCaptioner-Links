@@ -2,6 +2,7 @@ const language = document.getElementById("language");
 const aiAnswerLanguage = document.getElementById("ai-answer-language");
 const aiPlatform = document.getElementById("ai-platform");
 const aiAutoSend = document.getElementById("ai-auto-send");
+const aiSummaryPrompt = document.getElementById("ai-summary-prompt");
 const automatic = document.getElementById("automatic");
 const automaticStatus = document.getElementById("automatic-status");
 const backgroundMode = document.getElementById("background-mode");
@@ -82,11 +83,13 @@ showMetadata();
 void showInstallSource();
 
 for (const [id, platform] of vclAiPlatforms) aiPlatform.add(new Option(platform.label, id));
-const aiSettings = await chrome.storage.local.get(["aiSummaryPlatform", "aiAutoSend"]).catch(() => ({}));
+const aiSettings = await chrome.storage.local.get(["aiSummaryPlatform", "aiAutoSend", "aiSummaryPrompt"]).catch(() => ({}));
 aiPlatform.value = vclAiPlatforms.has(aiSettings.aiSummaryPlatform) ? aiSettings.aiSummaryPlatform : "deepseek";
 aiAutoSend.checked = aiSettings.aiAutoSend === true;
+aiSummaryPrompt.value = typeof aiSettings.aiSummaryPrompt === "string" ? aiSettings.aiSummaryPrompt : "";
 for (const [control, key, property] of [
   [aiPlatform, "aiSummaryPlatform", "value"], [aiAutoSend, "aiAutoSend", "checked"],
+  [aiSummaryPrompt, "aiSummaryPrompt", "value"],
 ]) {
   control.disabled = false;
   let saved = control[property];

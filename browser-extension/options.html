@@ -60,6 +60,11 @@
           <label for="ai-platform">默认 AI 总结平台</label>
           <select id="ai-platform" disabled></select>
         </div>
+        <div class="field ai-prompt-field">
+          <label for="ai-summary-prompt">AI 总结前置提示词</label>
+          <p class="hint" id="ai-summary-prompt-hint">仅用于「直接用 AI 总结」。留空时，直接从视频材料开始。回答语言仍按上方设置。</p>
+          <textarea id="ai-summary-prompt" rows="3" aria-describedby="ai-summary-prompt-hint" disabled></textarea>
+        </div>
         <div class="field">
           <div>
             <label for="ai-auto-send">打开 AI 页面后自动发送提示词</label>

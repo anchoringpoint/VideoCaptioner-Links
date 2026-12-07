@@ -78,8 +78,8 @@ code, pre { font-family: var(--mono); }
 a { color: var(--accent); text-underline-offset: 3px; }
 a:hover { text-decoration-thickness: 2px; }
 
-button, select, input[type="checkbox"] { font: inherit; }
-button, select {
+button, select, textarea, input[type="checkbox"] { font: inherit; }
+button, select, textarea {
   max-width: 100%;
   min-height: 36px;
   border: 1px solid var(--control-line);
@@ -89,10 +89,12 @@ button, select {
 }
 button { padding: 6px 12px; font-weight: 620; }
 select { width: 100%; padding: 6px 8px; text-overflow: ellipsis; }
+.field.ai-prompt-field { display: block; }
+.ai-prompt-field textarea { display: block; width: 100%; margin-top: 8px; padding: 8px; resize: vertical; }
 button:not(:disabled), select:not(:disabled) { cursor: pointer; }
 button:enabled:hover, select:enabled:hover { background: var(--hover); border-color: var(--accent); }
 button:disabled, select:disabled, .switch:disabled { opacity: .55; }
-:where(a, button, select, input, summary, pre):focus-visible {
+:where(a, button, select, textarea, input, summary, pre):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }

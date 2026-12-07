@@ -6,9 +6,9 @@ import {runInNewContext} from "node:vm";
 const extension = new URL("../../browser-extension/", import.meta.url);
 const script = name => readFileSync(new URL(name, extension), "utf8");
 const chrome = {runtime: {getURL: name => `chrome-extension://test/${name}`}};
-const {vclAiPlatforms, vclAiPlatform, vclAiPermissions, vclAiMatches, vclCopyForAi, vclAiLaunch} =
+const {vclAiPlatforms, vclAiPlatform, vclAiPermissions, vclAiMatches, vclAiSummaryText, vclCopyForAi, vclAiLaunch} =
   runInNewContext(script("ai-platforms.js") + script("ai-launch.js") +
-    "\n({vclAiPlatforms,vclAiPlatform,vclAiPermissions,vclAiMatches,vclCopyForAi,vclAiLaunch})",
+    "\n({vclAiPlatforms,vclAiPlatform,vclAiPermissions,vclAiMatches,vclAiSummaryText,vclCopyForAi,vclAiLaunch})",
     {URL, chrome});
 
 test("AI destinations and redirects are HTTPS allowlisted optional hosts", () => {
@@ -42,6 +42,13 @@ test("clipboard content is identical to the payload and written before opening",
   }, async text => calls.push(["open", text])), true);
   assert.deepEqual(calls, [["clipboard", payload], ["open", payload]]);
   assert.equal(await vclCopyForAi(payload, async () => false, () => assert.fail("opened without fallback")), false);
+});
+
+test("AI summaries add only a user-provided nonblank prefix", () => {
+  const subtitles = "视频标题\n\n字幕\n正文\n\n用简体中文回答。";
+  assert.equal(vclAiSummaryText(subtitles), subtitles);
+  assert.equal(vclAiSummaryText(subtitles, " \n "), subtitles);
+  assert.equal(vclAiSummaryText(subtitles, "  提炼论点\n列出证据  "), `提炼论点\n列出证据\n\n${subtitles}`);
 });
 
 test("permission rejection opens the clipboard handoff without injection or transcript URL parameters", async () => {

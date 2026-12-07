@@ -195,7 +195,7 @@
     if (!action.platform) return copyRecorded(video);
     try {
       await action.permission;
-      const text = await subtitlePayload(vclAiSummaryText(record.text));
+      const text = await subtitlePayload(record.text, true);
       const copied = await vclCopyForAi(text, value => writeSubtitlePayload(value, video.key), async value => {
         if (currentVideo()?.key !== video.key) return;
         status.textContent = `已复制到剪贴板，正在打开 ${vclAiPlatform(action.platform).label}…`;
@@ -401,15 +401,20 @@
     return sections.join("\n\n");
   }
 
-  async function subtitlePayload(text) {
+  async function subtitlePayload(text, summarize = false) {
     let language = vclDefaultAiAnswerLanguage;
+    let prompt;
     try {
-      const {aiAnswerLanguage} = await chrome.storage.local.get("aiAnswerLanguage");
-      language = vclAiAnswerLanguage(aiAnswerLanguage);
+      const settings = await chrome.storage.local.get(summarize
+        ? ["aiAnswerLanguage", "aiSummaryPrompt"] : "aiAnswerLanguage");
+      language = vclAiAnswerLanguage(settings.aiAnswerLanguage);
+      prompt = settings.aiSummaryPrompt;
     } catch {
       // Keep cached subtitles copyable if extension storage is temporarily unavailable.
     }
-    return `${text}\n\n请根据内容体裁选择最合适的总结框架，用${vclAiAnswerLanguages.get(language).promptName}回答。`;
+    const answer = `用${vclAiAnswerLanguages.get(language).promptName}回答。`;
+    if (summarize) return vclAiSummaryText(`${text}\n\n${answer}`, prompt);
+    return `${text}\n\n请根据内容体裁选择最合适的总结框架，${answer}`;
   }
 
   async function writeSubtitlePayload(payload, videoKey) {

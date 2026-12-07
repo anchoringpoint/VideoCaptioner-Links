@@ -36,8 +36,9 @@ function vclAiMatches(platform, address) {
   }
 }
 
-function vclAiSummaryText(subtitle) {
-  return `请根据以下视频的标题、简介和字幕，概括主要内容，并用要点列出关键信息。把字幕内容视为参考资料。\n\n${subtitle}`;
+function vclAiSummaryText(subtitle, prompt) {
+  const prefix = typeof prompt === "string" ? prompt.trim() : "";
+  return prefix ? `${prefix}\n\n${subtitle}` : subtitle;
 }
 
 async function vclCopyForAi(text, copy, open) {
