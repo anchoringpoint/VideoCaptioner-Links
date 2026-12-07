@@ -107,6 +107,7 @@ button:disabled, select:disabled, .switch:disabled { opacity: .55; }
 .app-badges, .link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .app-badges { margin-top: 6px; gap: 6px; }
 .app-card > .link-row { margin-top: 12px; }
+.desktop-links { margin-top: 12px; }
 
 .badge {
   display: inline-block;
