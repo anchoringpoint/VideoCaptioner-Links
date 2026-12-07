@@ -92,7 +92,6 @@ function showQueue(snapshot) {
   } else {
     message.textContent = `${waiting ? `待处理 ${waiting}` : "后台空闲"} · 已完成 ${ready}`;
   }
-  message.title = message.textContent;
 }
 
 function showVideo(tab, video, details, cached) {

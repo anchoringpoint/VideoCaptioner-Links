@@ -932,6 +932,7 @@
   });
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    const fromOptions = sender.id === chrome.runtime.id && sender.url?.split("#", 1)[0] === optionsPage;
     if (sender.id === chrome.runtime.id && sender.url === popupPage && message?.type === "vcl-popup-snapshot") {
       popupSnapshot(message).then(reply, error => reply({error: error.message}));
       return true;
@@ -971,12 +972,11 @@
       result.then(() => reply(true), () => reply(false));
       return true;
     }
-    if (sender.id === chrome.runtime.id && sender.url === optionsPage
-      && ["vcl-cache-stats", "vcl-cache-clear"].includes(message?.type)) {
+    if (fromOptions && ["vcl-cache-stats", "vcl-cache-clear"].includes(message?.type)) {
       cacheSettings(message.type === "vcl-cache-clear").then(reply, error => reply({error: error.message}));
       return true;
     }
-    if (sender.id === chrome.runtime.id && sender.url === optionsPage && message?.type?.startsWith("vcl-watch-later-")) {
+    if (fromOptions && message?.type?.startsWith("vcl-watch-later-")) {
       const task = {
         "vcl-watch-later-list": syncWatchLater,
         "vcl-watch-later-state": queueSnapshot,

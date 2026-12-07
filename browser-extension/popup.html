@@ -40,10 +40,8 @@
         <button type="button" data-action="note">导出笔记</button>
       </div>
     </section>
-    <section id="file-card" class="card action-card" aria-labelledby="file-title">
-      <h2 id="file-title">本地音视频转录工作台</h2>
-      <p>拖入文件，在本机转录并导出字幕</p>
-      <button type="button" id="workbench" class="primary">打开工作台 <span aria-hidden="true">↗</span></button>
+    <section id="file-card" class="card entry-card" aria-label="本地转录">
+      <button type="button" id="workbench" class="entry-button">本地音视频转录 <span aria-hidden="true">›</span></button>
     </section>
 
     <section class="card preferences" aria-label="快速设置">
@@ -65,8 +63,9 @@
         <label for="automatic">自动为稍后再看备字幕</label>
         <input class="toggle" type="checkbox" role="switch" id="automatic" disabled>
       </div>
-      <button type="button" id="queue-details" class="queue-details" title="查看后台任务详情">
+      <button type="button" id="queue-details" class="queue-details">
         <span id="queue-status" class="ellipsis" role="status">正在读取后台队列…</span>
+        <span class="sr-only">查看后台任务详情</span>
         <span aria-hidden="true">›</span>
       </button>
       <progress id="queue-progress" aria-label="当前后台任务进度" hidden></progress>

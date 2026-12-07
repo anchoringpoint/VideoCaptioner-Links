@@ -51,6 +51,9 @@ body {
   color: var(--ink);
   font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
 }
+.options-page { font-size: 15px; }
+.options-page h2 { font-size: 17px; }
+.options-page :is(.hint, .feedback) { font-size: 14px; }
 
 .settings {
   display: grid;
