@@ -1,6 +1,9 @@
 let subtitleDatabase;
-const SUBTITLE_RETENTION_DAYS = 30;
 const SUBTITLE_DAY_MS = 86400_000;
+const SUBTITLE_RETENTION_DAYS = 15;
+const LARGE_SUBTITLE_RETENTION_DAYS = 7;
+const LARGE_SUBTITLE_BYTES = 512 * 1024;
+const DRAFT_RETENTION_DAYS = 30;
 
 function subtitleTransaction(stores, mode, operation) {
   subtitleDatabase ??= new Promise((resolve, reject) => {
@@ -156,13 +159,25 @@ async function savedSubtitleKeys() {
   return new Set(await subtitleStore("readonly", store => store.getAllKeys()));
 }
 
-async function manageSubtitleCache(memberUrls, action = "inspect") {
-  const batchUrls = typeof vclBatchPinnedUrls === "function" ? new Set(await vclBatchPinnedUrls()) : new Set();
+function subtitleOutsideSince(record, urls, members, previousMembers, now) {
+  if (urls.some(url => members?.has(url))) return undefined;
+  if (urls.some(url => previousMembers?.has(url))) return now;
+  return record.outsideSince ?? record.savedAt ?? now;
+}
+
+function subtitleExpired(record, outsideSince, now, encoder) {
+  const age = now - outsideSince;
+  return age >= SUBTITLE_RETENTION_DAYS * SUBTITLE_DAY_MS
+    || (age >= LARGE_SUBTITLE_RETENTION_DAYS * SUBTITLE_DAY_MS
+      && encoder.encode(JSON.stringify(record)).byteLength >= LARGE_SUBTITLE_BYTES);
+}
+
+async function manageSubtitleCache(memberUrls, action = "inspect", previousMembers) {
   const now = Date.now();
-  const expiry = now - SUBTITLE_RETENTION_DAYS * SUBTITLE_DAY_MS;
   const stats = {totalBytes: 0, outsideBytes: 0};
   const encoder = new TextEncoder();
   if (action === "expire") {
+    const batchUrls = typeof vclBatchPinnedUrls === "function" ? new Set(await vclBatchPinnedUrls()) : new Set();
     await subtitleTransaction(["drafts"], "readwrite", transaction => {
       const request = transaction.objectStore("drafts").openCursor();
       request.onsuccess = () => {
@@ -171,7 +186,7 @@ async function manageSubtitleCache(memberUrls, action = "inspect") {
         const {savedAt, urls} = cursor.value;
         const inList = urls.some(url => memberUrls?.has(url) || batchUrls.has(url));
         const listUnavailable = memberUrls === null && urls.some(url => url.startsWith("https://www.bilibili.com/"));
-        if (!inList && !listUnavailable && savedAt <= expiry) cursor.delete();
+        if (!inList && !listUnavailable && savedAt <= now - DRAFT_RETENTION_DAYS * SUBTITLE_DAY_MS) cursor.delete();
         cursor.continue();
       };
     });
@@ -185,9 +200,9 @@ async function manageSubtitleCache(memberUrls, action = "inspect") {
       const url = cursor.key.slice(cursor.key.indexOf(":") + 1);
       const bilibili = url.startsWith("https://www.bilibili.com/");
       const unknown = bilibili && memberUrls === null;
-      const pinned = (record.urls ?? [url]).some(link => memberUrls?.has(link) || batchUrls.has(link));
-      const outsideSince = pinned ? undefined : record.outsideSince ?? (bilibili ? undefined : record.savedAt) ?? now;
-      if (!pinned && !unknown && (action === "clear" || (action === "expire" && outsideSince <= expiry))) {
+      const outsideSince = subtitleOutsideSince(record, record.urls ?? [url], memberUrls, previousMembers, now);
+      const pinned = outsideSince === undefined;
+      if (!pinned && !unknown && (action === "clear" || (action === "expire" && subtitleExpired(record, outsideSince, now, encoder)))) {
         cursor.delete();
       } else {
         if (action === "expire" && !unknown && record.outsideSince !== outsideSince) {

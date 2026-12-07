@@ -61,7 +61,9 @@ function vclMountBatchCard(container, {all = false, groupId = ""} = {}) {
     }
     selector.value = group.groupId;
     if (document.activeElement !== title) title.value = group.title;
-    description.textContent = `${group.readyCount ?? 0} / ${group.items.length} 已就绪${group.failedCount ? ` · ${group.failedCount} 未成功` : ""}`;
+    description.textContent = [`${group.readyCount ?? 0} / ${group.items.length} 已就绪`,
+      group.failedCount && `${group.failedCount} 未成功`, group.expiredCount && `${group.expiredCount} 字幕已清理`]
+      .filter(Boolean).join(" · ");
     progress.max = group.items.length;
     progress.value = group.readyCount ?? 0;
     copy.disabled = ai.disabled = notes.hidden = !group.readyCount;

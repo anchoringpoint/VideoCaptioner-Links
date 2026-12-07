@@ -27,6 +27,11 @@ test("batch creation keeps click order and states resolve ready or partial", () 
   assert.equal(ready.status, "ready");
   assert.equal(ready.readyCount, 2);
   assert.equal(ready.count, 35);
+  states.delete("BV222");
+  const expired = vclBatchState(ready, states);
+  assert.equal(expired.status, "partial");
+  assert.equal(expired.expiredCount, 1);
+  assert.equal(vclBatchState(expired, states).items[0].state, "expired");
 });
 
 test("batch text and Markdown preserve original numbering and source timestamps", () => {

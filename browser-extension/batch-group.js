@@ -22,11 +22,16 @@ function vclCreateBatch(groupId, uid, upName, entries, createdAt = Date.now()) {
 }
 
 function vclBatchState(group, states) {
-  const items = group.items.map(item => ({...item, ...(states.get(item.bvid) ?? {state: "missing", count: 0})}));
+  const items = group.items.map(item => {
+    const snapshot = states.get(item.bvid) ?? {state: "missing", count: 0};
+    const expired = snapshot.state === "missing" && ["ready", "expired"].includes(item.state);
+    return {...item, ...snapshot, ...(expired ? {state: "expired"} : {})};
+  });
   const readyCount = items.filter(item => item.state === "ready").length;
   const failedCount = items.filter(item => item.state === "failed").length;
-  return {...group, items, readyCount, failedCount, count: items.reduce((count, item) => count + item.count, 0),
-    status: readyCount === items.length ? "ready" : readyCount + failedCount === items.length ? "partial" : "running"};
+  const expiredCount = items.filter(item => item.state === "expired").length;
+  return {...group, items, readyCount, failedCount, expiredCount, count: items.reduce((count, item) => count + item.count, 0),
+    status: readyCount === items.length ? "ready" : readyCount + failedCount + expiredCount === items.length ? "partial" : "running"};
 }
 
 function vclBatchText(group, parts, language) {

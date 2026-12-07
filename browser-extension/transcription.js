@@ -745,7 +745,7 @@
         if (members.size !== watchLaterMemberUrls.length
           || watchLaterMemberUrls.some(url => !members.has(url))
           || now - subtitleCacheCheckedAt >= SUBTITLE_DAY_MS) {
-          await manageSubtitleCache(members, "expire");
+          await manageSubtitleCache(members, "expire", new Set(watchLaterMemberUrls));
           stored.subtitleCacheCheckedAt = now;
           stored.subtitleCacheChangedAt = now;
         }
