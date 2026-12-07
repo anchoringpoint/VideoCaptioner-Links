@@ -105,8 +105,12 @@ for (const target of [...targets.values()].sort((a,b) => b.stargazersCount - a.s
     const format = matchedFormat(markdown, sectionPatterns[id]);
     if (!format) continue;
     const edit = `${target.url}/edit/${encodeURIComponent(target.defaultBranch)}/${readme.path.split("/").map(encodeURIComponent).join("/")}`;
-    const guide = target.fullName === "awesome-scripts/awesome-userscripts"
-      ? `\nBefore submitting: [Follow CONTRIBUTING](${target.url}/blob/${target.defaultBranch}/CONTRIBUTING.md), insert alphabetically, and record the browser and userscript manager you tested.\n` : "";
+    let guide = "";
+    if (target.fullName === "awesome-scripts/awesome-userscripts") {
+      guide = `\nBefore submitting: [Follow CONTRIBUTING](${target.url}/blob/${target.defaultBranch}/CONTRIBUTING.md), insert alphabetically, and record the browser and userscript manager you tested.\n`;
+    } else if (target.fullName === "taishi-i/awesome-ChatGPT-repositories" && id === "prompt") {
+      guide = `\n[Contribution guidelines](${target.url}/blob/${target.defaultBranch}/contributing.md) also request an entry in the matching project stats table. Add this row to the English README only:\n\n\`\`\`markdown\n|[${label}](${link})|JavaScript|MIT License|![GitHub Repo stars](https://img.shields.io/github/stars/anchoringpoint/${slug}?style=social)|\n\`\`\`\n`;
+    }
     snippets.push(`### ${label}\n\nSection: **${format.heading}**. [README](${readme.html_url}) · [Edit or fork](${edit}).\n\nExisting entry:\n\n\`\`\`markdown\n${format.example}\n\`\`\`\n\nProposed PR title: Add ${label}\n\nProposed entry:\n\n\`\`\`markdown\n${format.render(label, link, description, slug)}\n\`\`\`\n\nProposed PR body: Add [${label}](${link}) to the ${format.heading} section. ${description}\n${guide}`);
   }
   const heading = `[${target.fullName}](${target.url}) · ${target.stargazersCount.toLocaleString("en-US")} stars · pushed ${target.pushedAt.slice(0,10)}`;
