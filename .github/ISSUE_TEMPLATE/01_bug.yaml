@@ -9,14 +9,24 @@ body:
         
         Thank you for reporting the issue! Using English or Chinese.
 
+  - type: dropdown
+    id: product
+    attributes:
+      label: 使用入口 | Product
+      options:
+        - Chrome / Edge 浏览器扩展
+        - Windows 桌面版 / CLI
+    validations:
+      required: true
+
   - type: textarea
     id: description
     attributes:
       label: 问题描述 | Problem Description
       description: |
-        描述您遇到的问题，如果能提供一个复现步骤将帮我更好定位修复问题。(例如:错误字幕内容、或者视频链接、或者具体报错)
-        
-        Please describe in detail the problem you encountered.
+        请附上版本号、复现步骤和实际提示。扩展问题请注明 Chrome 或 Edge，以及发生在播放页、「稍后再看」还是设置页。
+
+        Include the version, steps to reproduce and the exact message. For extension reports, name the browser and the affected page.
     validations:
       required: true
 
@@ -25,9 +35,9 @@ body:
     attributes:
       label: 日志信息（可选）| Logs (Optional)
       description: |
-        （可选）如果你在生成字幕视频过程遇到了错误，请打开根目录下的 AppData/logs/app.log 文件，根据日志的时间复制最近一次运行错误的日志信息并填写。这样可以更好帮助我排查。
-        
-        (Optional) Please open the AppData/logs/app.log file in the root directory and copy the log information from the most recent run error.
+        可附上扩展管理页的错误提示或桌面版相关日志。请先移除账号信息、Cookie 和 API 密钥。
+
+        Share the relevant extension error or desktop log. Remove account details, cookies and API keys first.
       render: shell
     validations:
       required: false

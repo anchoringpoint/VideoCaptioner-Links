@@ -1,6 +1,6 @@
 # Windows desktop release build
 
-The [latest release](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) includes the Windows x64 desktop executable and the browser extension ZIP. The browser package is also listed under its own extension release tag.
+The Windows x64 executable is available from the [desktop download guide](desktop.md). Desktop releases use `v*` tags. The repository's Latest link opens the browser extension release.
 
 ## Build locally on Windows
 

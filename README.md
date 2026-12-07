@@ -1,44 +1,30 @@
 # VideoCaptioner Links
 
-在 B 站和 YouTube 播放页一键复制字幕给 AI。也可在 Windows 桌面版粘贴链接，获取字幕或下载视频。
+**Chrome / Edge 扩展，在 B 站和 YouTube 播放页一键复制字幕给 AI。**
 
-[打开下载页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [下载 Chrome / Edge 扩展 v0.5.18](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.18/VideoCaptioner-Links-Chrome-0.5.18.zip) · [下载 Windows 64 位版](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Windows-x64.exe)
+把 B 站视频加入「稍后再看」，扩展会在后台提前准备字幕。打开视频后，一次复制标题、可获取的简介和字幕全文，直接粘贴到 AI Chat。免费开源，缺字幕时可在浏览器里用本地 Whisper 转录。
 
-## Chrome 和 Edge 扩展
+**[下载 Chrome / Edge 扩展](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest)** · [安装与更新指南](browser-extension/README.md) · [问题反馈](https://github.com/anchoringpoint/VideoCaptioner-Links/issues)
 
-点击播放页的「复制字幕给 AI」，一起复制标题、可获取的简介和字幕，末尾默认附上「用简体中文回答」，可在扩展选项选择其他回答语言。B 站「稍后再看」会在后台从新到旧检查，确认没有站内字幕才在本机转录。主动点击播放页按钮时，当前视频优先处理。
+## 从「稍后再看」到 AI Chat
 
-- 首次安装，解压扩展 ZIP 后，在浏览器扩展管理页开启开发者模式，加载包含 `manifest.json` 的目录。
+1. 在手机或电脑的 B 站加入「稍后再看」。电脑上的扩展同步同一账号的列表，新加入的视频优先检查。
+2. 有站内字幕就直接读取；确认无字幕后，扩展在本机后台下载音轨、转录并保存文本。关闭视频网页后，浏览器仍能处理队列。
+3. 打开视频，点播放器旁的「复制字幕给 AI」。复制内容默认附带「用简体中文回答」，可在工具栏的扩展选项里更换回答语言。
 
-[扩展功能与安装指南](browser-extension/README.md) · [扩展更新记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.18)
+YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会在可直接获取音轨时提供本地转录。[字幕来源与平台限制](browser-extension/README.md#字幕来源)
 
-### Windows 扩展更新工具
+## 安装与更新
 
-- **EXE**。下载新版扩展 ZIP，运行更新工具并选择 ZIP，按提示更新原条目和刷新视频页。 [下载 Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe)
-- **PowerShell**。指定原扩展目录，脚本会下载新版、校验 ZIP 并备份旧目录。完成后对原条目点「重新加载」。 [下载脚本](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Links-Update-Windows.ps1) · [命令与源码](browser-extension/README.md#开发者更新方式)
+下载扩展 ZIP 并解压。在 `edge://extensions/` 或 `chrome://extensions/` 开启开发者模式，加载包含 `manifest.json` 的目录，再打开或刷新视频页。需要 Chrome 116 或同等 Chromium 版本。
 
-两种方式都保留原扩展 ID、设置和字幕缓存。扩展选项中的「扩展维护」也有更新步骤。 [完整更新说明](browser-extension/README.md#更新并保留字幕缓存)
+更新时，用新版 ZIP 覆盖原扩展目录并重新加载原条目，可保留字幕缓存和设置。Windows 用户也可以使用 ZIP 更新工具或 PowerShell 脚本。[扩展更新方式](browser-extension/README.md#更新并保留字幕缓存)
 
-## Windows 桌面版
+## 源码与文档
 
-1. 双击 `VideoCaptioner-Windows-x64.exe`。
-2. 打开「链接字幕」，粘贴 B 站或 YouTube 链接，点击「获取字幕」。
-3. 点击「复制字幕」或「复制全部字幕」，结果包含标题、可获取的简介、字幕和「用简体中文回答」。
+扩展源码位于 [browser-extension/](browser-extension/)；运行 `python scripts/build_browser_extension.py` 可构建带离线模型的扩展包。[项目文档索引](docs/README.md)
 
-桌面版支持播放列表和 B 站分 P，也可以点击「下载视频」保存完整视频。发行包内置 FFmpeg、FFprobe 和 Deno，默认用 B 接口（必剪）在线转录中英文音频，无需 API Key。
-
-## 从源码运行
-
-```bash
-git clone https://github.com/anchoringpoint/VideoCaptioner-Links.git
-cd VideoCaptioner-Links
-uv sync
-uv run videocaptioner
-```
-
-源码运行需要在 PATH 或 `resource/bin` 中提供 FFmpeg 和 FFprobe。处理 YouTube 链接还需要 [Deno](https://docs.deno.com/runtime/getting_started/installation/)。
-
-[文档索引](docs/README.md) · [CLI 命令](docs/cli.md) · [LLM 配置](docs/config/llm.md) · [桌面版打包](docs/guide/desktop-release.md) · [Claude Code Skill](skills/SKILL.md)
+需要批量粘贴链接、处理播放列表或下载视频时，可使用 [Windows 桌面版与 CLI](docs/guide/desktop.md)。
 
 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)，采用 [GPL-3.0](LICENSE) 许可证。[第三方组件及来源说明](docs/third-party-notices.txt)
 

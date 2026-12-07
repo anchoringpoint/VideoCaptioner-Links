@@ -1,6 +1,6 @@
 # VideoCaptioner Links 浏览器扩展
 
-[下载 Chrome / Edge 扩展 v0.5.18](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.18) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
+[下载最新 Chrome / Edge 扩展](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
 
 扩展使用紫底白色「V」图标。原来的灰底「V」由浏览器根据扩展名生成。[新版 PNG](icon-v-128.png) · [灰底原版 PNG](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.17/VideoCaptioner-Links-Classic-V.png) · [Chromium 实现](https://chromium.googlesource.com/chromium/src/+/HEAD/extensions/browser/extension_icon_placeholder.cc)
 
@@ -75,7 +75,7 @@ Edge 可以在 `edge://extensions/` 中用同样的方法加载。
 
 脚本从 GitHub 下载最新稳定版扩展 ZIP，检查 SHA-256，在原路径换上新版，并在旁边备份旧目录。完成后在 `edge://extensions` 或 `chrome://extensions` 对原条目点「重新加载」，再刷新视频页。也可以从 Git 检出的仓库在 PowerShell 中运行 `scripts\update_browser_extension.ps1`。
 
-[脚本下载](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest/download/VideoCaptioner-Links-Update-Windows.ps1) · [查看脚本源码](../scripts/update_browser_extension.ps1)
+[脚本下载](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.2/VideoCaptioner-Links-Update-Windows.ps1) · [查看脚本源码](../scripts/update_browser_extension.ps1)
 
 **Git 更新**适合直接使用源码构建的用户，也适用于 PowerShell 执行策略限制脚本的环境。在仓库根目录运行下面两条命令。首次构建后加载 `build/browser-extension`，以后在同一仓库构建并重新加载原条目即可复用缓存。
 

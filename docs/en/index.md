@@ -1,7 +1,9 @@
-# VideoCaptioner Links documentation
+# VideoCaptioner Links for Chrome and Edge
 
-- [Project overview and downloads](../../README.md)
+Copy a video's title, available description and transcript from Bilibili or YouTube into an AI chat. The extension prepares captions for Bilibili Watch Later entries in the background and can transcribe available audio locally with Whisper.
+
+- [Download the browser extension](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest)
 - [Chrome and Edge extension guide](../../browser-extension/README.md) (Chinese)
-- [Desktop features](guide/getting-started.md), [workflow](guide/workflow.md), and [FAQ](guide/faq.md)
+- [Desktop downloads and CLI](../guide/desktop.md), [desktop workflow](guide/workflow.md), and [FAQ](guide/faq.md)
 - [Configuration](guide/configuration.md) and [architecture](dev/architecture.md)
 - [Windows release build](../guide/desktop-release.md)

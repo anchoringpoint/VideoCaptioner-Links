@@ -15,8 +15,8 @@ APP_NAME = "VideoCaptioner Links"
 AUTHOR = "Weifeng"
 
 GITHUB_REPO_URL = "https://github.com/anchoringpoint/VideoCaptioner-Links"
-HELP_URL = GITHUB_REPO_URL
-RELEASE_URL = f"{GITHUB_REPO_URL}/releases/latest"
+HELP_URL = f"{GITHUB_REPO_URL}/blob/main/docs/guide/desktop.md"
+RELEASE_URL = HELP_URL
 FEEDBACK_URL = f"{GITHUB_REPO_URL}/issues"
 
 # Detect whether running from source tree or pip-installed

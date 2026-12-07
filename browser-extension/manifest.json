@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "VideoCaptioner Links · 复制字幕给 AI",
-  "version": "0.5.18",
+  "version": "0.5.19",
   "minimum_chrome_version": "116",
-  "description": "复制视频标题、简介和字幕，可在后台下载音轨并用本地 Whisper 转录。",
+  "description": "在 B 站和 YouTube 播放页一键复制标题、简介和字幕给 AI。支持 B 站「稍后再看」后台备字幕和本地 Whisper 转录。",
+  "homepage_url": "https://github.com/anchoringpoint/VideoCaptioner-Links",
   "icons": {
     "16": "icon-v-16.png",
     "32": "icon-v-32.png",
