@@ -1,42 +1,64 @@
 (() => {
-  const LABEL = "复制字幕给 AI";
+  const LABEL = "复制字幕";
   const BACKGROUND_REPLY_TIMEOUT_MS = 28_000;
   const WATCH_LATER_ITEM = ".action-list-item-wrap, .actionlist-item-inner";
   const root = document.createElement("div");
   root.id = "vcl-copy-control";
+  const toolbar = document.createElement("div");
+  toolbar.className = "vcl-toolbar";
+  toolbar.setAttribute("role", "group");
+  toolbar.setAttribute("aria-label", "视频字幕工具");
   const copy = document.createElement("button");
   copy.type = "button";
   copy.textContent = LABEL;
-  copy.className = "vcl-link";
+  copy.className = "vcl-secondary";
   const summarize = document.createElement("button");
   summarize.type = "button";
   summarize.textContent = "直接用 AI 总结";
+  summarize.className = "vcl-primary";
+  const more = document.createElement("details");
+  more.className = "vcl-more";
+  const moreSummary = document.createElement("summary");
+  moreSummary.textContent = "▾";
+  moreSummary.setAttribute("aria-label", "更多字幕操作");
+  const menu = document.createElement("div");
+  menu.className = "vcl-panel vcl-menu";
+  more.append(moreSummary, menu);
+  toolbar.append(summarize, copy, more);
   const copyLink = document.createElement("button");
   copyLink.type = "button";
   copyLink.textContent = "复制原视频链接";
-  copyLink.className = "vcl-link";
-  copyLink.hidden = true;
   const retry = document.createElement("details");
   retry.className = "vcl-retry";
   retry.hidden = true;
   const retrySummary = document.createElement("summary");
   retrySummary.textContent = "重新转录";
-  const retryLanguage = document.createElement("select");
-  retryLanguage.setAttribute("aria-label", "重新转录的音轨语言");
-  for (const [value, label] of [["auto", "自动识别"], ["zh", "中文"], ["ja", "日语"], ["en", "英语"]]) {
-    retryLanguage.add(new Option(label, value));
+  const languages = document.createElement("div");
+  languages.className = "vcl-panel vcl-menu";
+  for (const [language, label] of [["auto", "自动识别"], ["zh", "中文"], ["ja", "日语"], ["en", "英语"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", event => {
+      const video = currentVideo();
+      if (!event.isTrusted || retry.hidden || !video || recordedSubtitle?.key !== video.key) return;
+      dismiss(retry);
+      void startTranscription(video, language);
+    });
+    languages.append(button);
   }
-  const retryStart = document.createElement("button");
-  retryStart.type = "button";
-  retryStart.textContent = "开始转录";
-  retry.append(retrySummary, retryLanguage, retryStart);
+  retry.append(retrySummary, languages);
   const cancel = document.createElement("button");
   cancel.type = "button";
-  cancel.className = "vcl-link";
+  cancel.className = "vcl-text-button";
   cancel.textContent = "取消转录";
   cancel.hidden = true;
   const status = document.createElement("span");
   status.setAttribute("role", "status");
+  const statusLine = document.createElement("div");
+  statusLine.className = "vcl-status-line";
+  const statusText = document.createElement("div");
+  statusText.className = "vcl-status-text";
   const progress = document.createElement("progress");
   progress.setAttribute("aria-label", "本地转录进度");
   progress.hidden = true;
@@ -58,23 +80,30 @@
   modelStart.textContent = "立即后台下载";
   modelCard.append(modelHeading, modelHint, modelSource, modelStart);
   const notes = document.createElement("details");
-  notes.className = "vcl-retry";
-  notes.hidden = true;
+  notes.className = "vcl-notes";
   const noteSummary = document.createElement("summary");
-  noteSummary.textContent = "导出笔记";
+  noteSummary.textContent = "导出 Markdown 笔记";
   notes.append(noteSummary);
-  vclMakeNoteButtons(notes, () => {
-    const video = currentVideo();
-    return recordedSubtitle && recordedSubtitle.key === video?.key ? {record: recordedSubtitle.note} : null;
-  }, status);
+  for (const [kind, label] of [["copy", "复制 Markdown"], ["file", "下载 .md 文件"], ["obsidian", "打开 Obsidian"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", event => {
+      if (!event.isTrusted || copy.disabled) return;
+      dismiss(more);
+      void useSubtitles(`note-${kind}`);
+    });
+    notes.append(button);
+  }
   const collection = document.createElement("button");
   collection.type = "button";
-  collection.className = "vcl-link";
   collection.textContent = "批量处理多 P / 合集";
-  collection.hidden = true;
+  const episodeLinks = "#multi_page a[href], .video-pod a[href], .multip-list-item a[href], .collection-list a[href]";
   collection.addEventListener("click", async event => {
     if (!event.isTrusted) return;
-    const links = document.querySelectorAll("#multi_page a[href], .video-pod a[href], .action-list-item-wrap a[href], .video-list a[href], .items a[href], [class*='collection'] a[href]");
+    dismiss(more);
+    const selector = vclCollectionPage(location.href) ? `${episodeLinks}, .action-list-item-wrap a[href], .video-list a[href], .items a[href]` : episodeLinks;
+    const links = document.querySelectorAll(selector);
     const visible = Array.from(links, link => ({url: link.href, title: link.title || link.textContent}));
     try {
       const response = await sendBackground({type: "vcl-open-collection", visible});
@@ -83,7 +112,10 @@
       status.textContent = "无法连接扩展后台，请刷新播放页。";
     }
   });
-  root.append(summarize, copy, copyLink, retry, notes, collection, cancel, modelCard, progress, status, metrics);
+  menu.append(notes, copyLink);
+  statusText.append(status, metrics);
+  statusLine.append(statusText, retry, cancel);
+  root.append(toolbar, statusLine, progress, modelCard);
 
   let displayedKey = "";
   let watchLaterSelection;
@@ -96,6 +128,7 @@
   let aiPlatform = "deepseek";
   let scheduled = false;
   let playerAnchor;
+  let copyFeedback;
   const playerResize = new ResizeObserver(scheduleRefresh);
   void chrome.storage.local.get("aiSummaryPlatform").then(settings => {
     if (vclAiPlatforms.has(settings.aiSummaryPlatform)) aiPlatform = settings.aiSummaryPlatform;
@@ -161,18 +194,23 @@
   function subtitleStats(result) {
     const count = result.transcript?.replace(/\s/g, "").length;
     const length = count ? `${new Intl.NumberFormat("zh-CN", {notation: "compact", maximumFractionDigits: 1}).format(count)} 字` : "";
-    if (result.source === "site") return ["已读取站内字幕", length].filter(Boolean).join(" · ");
+    if (result.source === "site") return ["✓ 已读取站内字幕", length].filter(Boolean).join(" · ");
     if (Number.isFinite(result.elapsedMs)) {
-      return `本地离线识别完成 · 耗时 ${(result.elapsedMs / 1000).toFixed(1)}s`;
+      return `✓ 本地识别完成 · ${(result.elapsedMs / 1000).toFixed(1)}s`;
     }
-    return ["本地字幕已就绪", length].filter(Boolean).join(" · ");
+    return ["✓ 本地字幕已就绪", length].filter(Boolean).join(" · ");
   }
 
   function updateRetry() {
-    retry.hidden = copy.disabled || !recordedSubtitle || recordedSubtitle.source === "site";
+    retry.hidden = copy.disabled || !recordedSubtitle;
     if (retry.hidden) retry.open = false;
-    notes.hidden = copy.disabled || !recordedSubtitle;
-    if (notes.hidden) notes.open = false;
+    for (const button of notes.querySelectorAll("button")) button.disabled = copy.disabled;
+  }
+
+  function resetCopyFeedback() {
+    clearTimeout(copyFeedback);
+    copy.textContent = LABEL;
+    delete copy.dataset.copied;
   }
 
   async function copyRecorded(video) {
@@ -180,7 +218,11 @@
     if (record?.key !== video.key) return;
     try {
       if (!await copySubtitleText(record.text, video.key) || currentVideo()?.key !== video.key) return;
-      status.textContent = record.warning ? `已复制部分字幕。 ${record.warning}` : "已复制，可粘贴到 AI Chat。";
+      resetCopyFeedback();
+      copy.dataset.copied = "true";
+      copy.textContent = "✓ 已复制";
+      copyFeedback = setTimeout(resetCopyFeedback, 1700);
+      status.textContent = record.warning || "";
       metrics.textContent = record.stats;
     } catch {
       if (currentVideo()?.key === video.key) status.textContent = "请让视频标签页保持在前台，然后重试。";
@@ -192,12 +234,12 @@
     const record = recordedSubtitle;
     if (!video || action?.key !== video.key || record?.key !== video.key) return;
     pendingAction = undefined;
-    if (action.kind === "note") {
+    if (action.kind === "note" || action.kind.startsWith("note-")) {
       try {
-        vclDownloadText(vclNoteText(record.note), `${vclFileName(record.note.title)}.md`, "text/markdown");
-        status.textContent = "Markdown 笔记已下载。";
+        const kind = action.kind === "note" ? "file" : action.kind.slice(5);
+        await vclExportNote(kind, {record: record.note}, status);
       } catch {
-        status.textContent = "无法下载笔记，请在播放器旁重试。";
+        status.textContent = "无法导出笔记，请在播放器旁重试。";
       }
       return;
     }
@@ -241,6 +283,7 @@
       } else if (invalidate && recordedSubtitle) {
         recordedSubtitle = undefined;
         status.textContent = "";
+        metrics.textContent = "";
       } else if (jobPhase === "queued" && !result.queued) {
         showJob({phase: "error", message: "后台任务未完成，可重试或在扩展选项查看详情。"});
       }
@@ -248,14 +291,30 @@
     }
   }
 
+  function refreshCollection(video, listPage) {
+    const watchLater = vclWatchLaterPage(new URL(location.href));
+    const multiple = video?.site === "bilibili" && (
+      new URL(video.url).searchParams.has("p")
+      || document.querySelectorAll("#multi_page .list-box li").length > 1
+      || document.querySelectorAll(".video-pod .simple-base-item").length > 1
+      || document.querySelectorAll(".action-list-item-wrap:has(.multip-list-item-active) .multip-list-item").length > 1
+      || new Set([...document.querySelectorAll(episodeLinks)].map(link => vclVideoPage(link.href)?.url).filter(Boolean)).size > 1
+    );
+    if ((listPage && !watchLater) || multiple) {
+      if (collection.parentElement !== menu) menu.insertBefore(collection, copyLink);
+    } else if (collection.parentElement === menu) collection.remove();
+  }
+
   function refresh() {
     scheduled = false;
     const video = currentVideo();
     const page = watchLaterSelection ? {site: "bilibili", watchLater: true} : video;
     const listPage = vclCollectionPage(location.href);
-    collection.hidden = !listPage && page?.site !== "bilibili";
+    refreshCollection(video, listPage);
     copy.hidden = summarize.hidden = !page;
-    if (!page) copyLink.hidden = true;
+    copyLink.hidden = !video && !watchLaterSelection?.target;
+    notes.hidden = !page;
+    more.hidden = copyLink.hidden && notes.hidden && collection.parentElement !== menu;
     const key = watchLaterSelection ? null : video?.key ?? "";
     if (key !== displayedKey) {
       displayedKey = key;
@@ -264,16 +323,16 @@
       offerTranscription = false;
       copy.disabled = Boolean(watchLaterSelection);
       summarize.disabled = copy.disabled;
-      copy.textContent = LABEL;
-      copyLink.hidden = !page?.watchLater;
+      resetCopyFeedback();
       cancel.hidden = true;
       jobPhase = undefined;
       recordedSubtitle = undefined;
       pendingAction = undefined;
       modelCard.hidden = true;
-      root.insertBefore(progress, status);
+      root.insertBefore(progress, modelCard);
       modelLanguage = undefined;
       updateRetry();
+      dismiss(more, false);
       status.textContent = watchLaterSelection ? "正在切换视频，地址更新后可复制字幕。" : "";
       metrics.textContent = "";
       progress.hidden = true;
@@ -288,8 +347,7 @@
       if (anchor) playerResize.observe(anchor);
       playerAnchor = anchor;
     }
-    if (page || listPage) {
-      if (page?.watchLater) copyLink.hidden = false;
+    if (page || (listPage && !more.hidden)) {
       placeControls(anchor);
     }
     else root.remove();
@@ -297,9 +355,9 @@
 
   function placeControls(anchor) {
     const box = anchor?.getBoundingClientRect();
-    const anchored = Boolean(box?.width && box.height);
-    const width = anchored ? Math.min(124, Math.floor(box.left) - 16) : 0;
-    const beside = width >= 66;
+    const anchored = Boolean(box?.width && box.height && anchor.tagName !== "VIDEO");
+    const width = anchored ? Math.min(280, Math.floor(box.left) - 16) : 0;
+    const beside = width >= 250;
     root.hidden = Boolean(document.fullscreenElement) || (beside && box.bottom <= 72);
     root.classList.toggle("vcl-side", beside);
     root.classList.toggle("vcl-floating", !anchored);
@@ -317,7 +375,60 @@
     } else if (root.parentNode !== document.body) {
       document.body.append(root);
     }
+    if (more.open) fitPanel(menu);
+    if (retry.open) fitPanel(languages);
+    if (!modelCard.hidden) fitPanel(modelCard);
   }
+
+  function fitPanel(panel) {
+    panel.style.removeProperty("--vcl-panel-x");
+    panel.style.removeProperty("--vcl-panel-height");
+    panel.classList.remove("vcl-above");
+    const box = panel.getBoundingClientRect();
+    const shift = Math.max(8 - box.left, 0) - Math.max(box.right - innerWidth + 8, 0);
+    if (shift) panel.style.setProperty("--vcl-panel-x", `${shift}px`);
+    const below = innerHeight - box.top - 8;
+    const above = panel.parentElement.getBoundingClientRect().top - 14;
+    if (box.height <= below) return;
+    const flip = above > below;
+    if (flip) panel.classList.add("vcl-above");
+    const available = flip ? above : below;
+    if (box.height > available) panel.style.setProperty("--vcl-panel-height", `${Math.max(32, available)}px`);
+  }
+
+  function dismiss(details, returnFocus = true) {
+    const focused = details.contains(document.activeElement);
+    details.open = false;
+    if (returnFocus && focused) details.firstElementChild.focus();
+  }
+
+  for (const [details, panel, other] of [[more, menu, retry], [retry, languages, more]]) {
+    details.addEventListener("toggle", () => {
+      if (!details.open) {
+        if (details === more) notes.open = false;
+        return;
+      }
+      dismiss(other, false);
+      fitPanel(panel);
+    });
+  }
+  notes.addEventListener("toggle", () => { if (more.open) fitPanel(menu); });
+  document.addEventListener("pointerdown", event => {
+    for (const details of [more, retry]) {
+      if (details.open && !details.contains(event.target)) dismiss(details, false);
+    }
+  }, true);
+  root.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    const details = more.open ? more : retry.open ? retry : null;
+    if (!details) return;
+    event.stopPropagation();
+    dismiss(details);
+    details.firstElementChild.focus();
+  });
+  new MutationObserver(() => {
+    statusText.title = [status.textContent, metrics.textContent].filter(Boolean).join(" · ");
+  }).observe(statusText, {childList: true, subtree: true, characterData: true});
 
   function scheduleRefresh() {
     if (scheduled) return;
@@ -509,7 +620,7 @@
     if (modelNeeded) modelLanguage = message.language;
     modelSource.hidden = modelStart.hidden = !modelNeeded;
     if (modelDownloading && progress.parentNode !== modelCard) modelCard.append(progress);
-    if (!modelDownloading && progress.parentNode !== root) root.insertBefore(progress, status);
+    if (!modelDownloading && progress.parentNode !== root) root.insertBefore(progress, modelCard);
     if (modelDownloading) {
       modelHeading.textContent = "正在后台下载语音模型";
       const percent = message.total ? Math.floor(message.received * 100 / message.total) : 0;
@@ -518,9 +629,8 @@
       modelHeading.textContent = "首次转录需下载语音模型";
       modelHint.textContent = "约 240 MB，纯本地运行。下载校验后自动转录当前视频。";
     }
-    copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
+    resetCopyFeedback();
     cancel.hidden = !foreground && !["checking", "priority", "model-needed"].includes(jobPhase);
-    copyLink.hidden = !currentVideo()?.watchLater && !offerTranscription && !["error", "canceled"].includes(jobPhase);
     const warning = subtitleWarning(message);
     updateRetry();
     const text = {
@@ -530,7 +640,7 @@
       downloading: message.step === "model" ? "首次转录 · 正在下载语音模型…" : "优先转录 · 正在下载音轨…",
       queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
       ready: warning ? `${warning} 已识别的字幕仍可复制。`
-        : message.storageWarning || "字幕已就绪，可点击复制。",
+        : message.storageWarning || "",
       canceled: message.message || "已取消本次请求。",
       error: message.message,
     }[jobPhase] ?? "";
@@ -541,6 +651,7 @@
     const nextStatus = step && foreground ? `优先转录 · ${step}` : step || text;
     if (status.textContent !== nextStatus) status.textContent = nextStatus;
     updateProgress(message);
+    if (!modelCard.hidden) fitPanel(modelCard);
     if (jobPhase === "ready" && recordedSubtitle) {
       metrics.textContent = recordedSubtitle.stats;
       void completeAction(currentVideo());
@@ -623,15 +734,6 @@
     }
   }
 
-  retrySummary.addEventListener("click", () => {
-    if (!retry.open) retryLanguage.value = "auto";
-  });
-  retryStart.addEventListener("click", event => {
-    const video = currentVideo();
-    if (!event.isTrusted || !video || retry.hidden || recordedSubtitle?.key !== video.key) return;
-    void startTranscription(video, retryLanguage.value);
-  });
-
   modelStart.addEventListener("click", event => {
     const video = currentVideo();
     if (!event.isTrusted || !video || modelCard.hidden) return;
@@ -671,9 +773,9 @@
     activeRequest = request;
     copy.disabled = true;
     summarize.disabled = true;
-    copy.textContent = "正在读取字幕…";
-    copyLink.hidden = !video.watchLater;
-    status.textContent = "";
+    resetCopyFeedback();
+    updateRetry();
+    status.textContent = "正在读取站内字幕…";
     try {
       const result = await readYouTube(video, request.signal);
       if (request.signal.aborted || currentVideo()?.key !== video.key) return;
@@ -689,13 +791,12 @@
         await startTranscription(video);
         return;
       }
-      copyLink.hidden = false;
     } finally {
       if (activeRequest === request) {
         activeRequest = undefined;
         copy.disabled = false;
         summarize.disabled = false;
-        copy.textContent = LABEL;
+        updateRetry();
       }
     }
   }
@@ -706,9 +807,11 @@
     if (event.isTrusted) void useSubtitles("summarize");
   });
 
-  copyLink.addEventListener("click", async () => {
+  copyLink.addEventListener("click", async event => {
+    if (!event.isTrusted) return;
     const video = currentVideo() ?? watchLaterSelection?.target;
     if (!video) return;
+    dismiss(more);
     try {
       await navigator.clipboard.writeText(video.url);
       status.textContent = "已复制原视频链接。";

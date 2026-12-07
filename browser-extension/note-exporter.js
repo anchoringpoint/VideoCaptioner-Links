@@ -87,6 +87,30 @@ function vclObsidianUri(title, markdown) {
   return uri.length <= 1900 ? uri : "";
 }
 
+async function vclExportNote(kind, {record, parts}, status) {
+  const markdown = vclNoteText(record, parts);
+  if (kind === "file") {
+    vclDownloadText(markdown, `${vclFileName(record.title)}.md`, "text/markdown");
+    status.textContent = "Markdown 笔记已下载。";
+  } else if (kind === "obsidian") {
+    const uri = vclObsidianUri(record.title, markdown);
+    if (uri) {
+      const link = document.createElement("a");
+      link.href = uri;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      status.textContent = "已请求打开 Obsidian。";
+    } else {
+      await navigator.clipboard.writeText(markdown);
+      alert("笔记太长，已复制完整 Markdown。请在 Obsidian 新建笔记并粘贴。");
+    }
+  } else {
+    await navigator.clipboard.writeText(markdown);
+    status.textContent = "Markdown 笔记已复制。";
+  }
+}
+
 function vclMakeNoteButtons(container, getNote, status) {
   for (const [label, kind] of [["复制 Markdown 笔记", "copy"], ["下载 .md 文件", "file"], ["打开 Obsidian 创建", "obsidian"]]) {
     const button = document.createElement("button");
@@ -97,27 +121,7 @@ function vclMakeNoteButtons(container, getNote, status) {
       try {
         const note = await getNote();
         if (!note) return;
-        const {record, parts} = note;
-        const markdown = vclNoteText(record, parts);
-        if (kind === "file") {
-          vclDownloadText(markdown, `${vclFileName(record.title)}.md`, "text/markdown");
-        } else if (kind === "obsidian") {
-          const uri = vclObsidianUri(record.title, markdown);
-          if (uri) {
-            const link = document.createElement("a");
-            link.href = uri;
-            document.body.append(link);
-            link.click();
-            link.remove();
-            status.textContent = "已请求打开 Obsidian。";
-          } else {
-            await navigator.clipboard.writeText(markdown);
-            alert("笔记太长，已复制完整 Markdown。请在 Obsidian 新建笔记并粘贴。");
-          }
-        } else {
-          await navigator.clipboard.writeText(markdown);
-          status.textContent = "Markdown 笔记已复制。";
-        }
+        await vclExportNote(kind, note, status);
       } catch (error) {
         status.textContent = error?.message || "导出失败，请重试。";
       }

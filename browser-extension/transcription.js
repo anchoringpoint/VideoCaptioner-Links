@@ -324,7 +324,7 @@
       let running = false;
       if (video && isSameVideo(video, request)) {
         const {saved} = await subtitleStatus(video);
-        if (saved && (!language || saved.source === "site")) {
+        if (saved && !language) {
           await showState(tabId, video.url, {phase: "ready", ...saved});
         } else if (!language && paused && isSameVideo(paused, request)) {
           running = await jobPage("resume", {id: paused.id});
@@ -536,19 +536,21 @@
   async function lookupSubtitle(tabId, video, signal, language, modelSource) {
     let status = await subtitleStatus(video);
     signal.throwIfAborted();
-    if (status.saved && (!language || status.saved.source === "site")) return status;
+    if (status.saved && !language) return status;
     let part;
     if (video.site === "bilibili") {
       part = await bilibiliPart(new URL(video.url), signal);
-      const subtitles = await readBilibiliSubtitles(part, signal);
-      signal.throwIfAborted();
-      if (subtitles) {
-        void saveSubtitle(part.cacheKeys, "site", subtitles)
-          .catch(error => console.warn("VideoCaptioner subtitle cache:", error));
-        return {saved: {...subtitles, source: "site"}};
+      if (!language) {
+        const subtitles = await readBilibiliSubtitles(part, signal);
+        signal.throwIfAborted();
+        if (subtitles) {
+          void saveSubtitle(part.cacheKeys, "site", subtitles)
+            .catch(error => console.warn("VideoCaptioner subtitle cache:", error));
+          return {saved: {...subtitles, source: "site"}};
+        }
+        status = await subtitleStatus(video);
+        if (status.saved) return status;
       }
-      status = await subtitleStatus(video);
-      if (status.saved && (!language || status.saved.source === "site")) return status;
     }
     const result = await serialQueue(async () => {
       signal.throwIfAborted();
