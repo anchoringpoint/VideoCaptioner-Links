@@ -2,7 +2,7 @@
 
 桌面版适用于粘贴一批视频链接、处理播放列表、下载完整视频，或在浏览器读不到音轨时提取字幕。
 
-[下载 Windows 64 位桌面版 v1.5.2](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.2/VideoCaptioner-Windows-x64.exe) · [桌面版发布记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.2) · [浏览器扩展指南](../../browser-extension/README.md)
+[下载 Windows 64 位桌面版 v1.5.3](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布记录](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) · [浏览器扩展指南](../../browser-extension/README.md)
 
 1. 双击 `VideoCaptioner-Windows-x64.exe`。
 2. 打开「链接字幕」，粘贴 B 站或 YouTube 链接。选择「获取字幕」或「下载视频」。

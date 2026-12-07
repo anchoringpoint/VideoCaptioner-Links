@@ -9,7 +9,7 @@
 | 版本 | 适合场景 | 入口 |
 | --- | --- | --- |
 | Chrome / Edge 扩展 | 播放页一键复制字幕，后台为 B 站「稍后再看」备字幕 | [下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [安装与更新指南](browser-extension/README.md) |
-| Windows 桌面版 | 批量处理链接、播放列表和视频下载 | [下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.2/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.2) |
+| Windows 桌面版 | 批量处理链接、播放列表和视频下载 | [下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) |
 | CLI | 用命令行转录、翻译、合成字幕或配音 | [本仓库 CLI 安装与使用](docs/cli.md) · [上游 PyPI 包](https://pypi.org/project/videocaptioner/) |
 
 [问题反馈](https://github.com/anchoringpoint/VideoCaptioner-Links/issues)
