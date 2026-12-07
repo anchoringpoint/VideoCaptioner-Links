@@ -404,9 +404,7 @@
       if (beside) {
         placement = {left: Math.round(box.left) - width - 8, top: Math.round(playerTop), width};
       } else {
-        const left = Math.max(8, Math.round(box.left) + 8);
-        placement = (hasHeader && playerHeaderPlacement(anchor, box))
-          || {left, top: Math.round(playerTop) + 8, width: Math.min(256, innerWidth - left - 8)};
+        placement = hasHeader ? playerHeaderPlacement(anchor, box) : undefined;
       }
     } else if (beside) {
       placement = {left: Math.round(box.left) - width - 8, top: Math.round(box.top), width};
