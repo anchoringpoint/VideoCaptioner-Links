@@ -192,6 +192,15 @@
     const record = recordedSubtitle;
     if (!video || action?.key !== video.key || record?.key !== video.key) return;
     pendingAction = undefined;
+    if (action.kind === "note") {
+      try {
+        vclDownloadText(vclNoteText(record.note), `${vclFileName(record.note.title)}.md`, "text/markdown");
+        status.textContent = "Markdown 笔记已下载。";
+      } catch {
+        status.textContent = "无法下载笔记，请在播放器旁重试。";
+      }
+      return;
+    }
     if (!action.platform) return copyRecorded(video);
     try {
       await action.permission;
@@ -540,10 +549,22 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((message, sender) => {
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
     const video = currentVideo();
     if (!video) return;
+    if (sender.url === chrome.runtime.getURL("popup.html") && message?.url === video.url) {
+      if (message.type === "vcl-popup-context") {
+        const record = recordedSubtitle?.key === video.key ? recordedSubtitle : null;
+        reply({title: record?.note.title || currentMetadata().title, cached: Boolean(record), busy: copy.disabled, phase: jobPhase});
+      } else if (message.type === "vcl-popup-action"
+        && ["copy", "summarize", "note"].includes(message.action) && !copy.disabled
+        && (message.action !== "summarize" || vclAiPlatforms.has(message.platform))) {
+        reply({accepted: true});
+        void useSubtitles(message.action, message.platform, true);
+      }
+      return;
+    }
     if (message?.type === "vcl-transcription-state" && message.url === video.url) {
       showJob(message);
     }
@@ -626,14 +647,13 @@
     void sendBackground({type: "vcl-cancel-transcription", url}).catch(() => {});
   });
 
-  async function useSubtitles(event, useAi = false) {
-    if (!event.isTrusted) return;
+  async function useSubtitles(kind, selectedPlatform = aiPlatform, fromPopup = false) {
     // pushState can change the address before the next scheduled refresh.
     if ((currentVideo()?.key ?? (watchLaterSelection ? null : "")) !== displayedKey) refresh();
     const video = currentVideo();
     if (!video || copy.disabled) return;
-    const platform = useAi ? aiPlatform : undefined;
-    pendingAction = {key: video.key, platform, permission: useAi
+    const platform = kind === "summarize" ? selectedPlatform : undefined;
+    pendingAction = {key: video.key, kind, platform, permission: platform && !fromPopup
       ? sendBackground({type: "vcl-ai-permission", url: video.url, platform}).catch(() => false) : undefined};
     if (recordedSubtitle?.key === video.key) {
       await completeAction(video);
@@ -679,8 +699,12 @@
       }
     }
   }
-  copy.addEventListener("click", useSubtitles);
-  summarize.addEventListener("click", event => void useSubtitles(event, true));
+  copy.addEventListener("click", event => {
+    if (event.isTrusted) void useSubtitles("copy");
+  });
+  summarize.addEventListener("click", event => {
+    if (event.isTrusted) void useSubtitles("summarize");
+  });
 
   copyLink.addEventListener("click", async () => {
     const video = currentVideo() ?? watchLaterSelection?.target;

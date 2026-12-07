@@ -8,5 +8,3 @@
 .text-segments time { display: inline-block; min-width: 6ch; margin-right: 10px; font-variant-numeric: tabular-nums; }
 .episode-list label { display: flex; align-items: center; gap: 9px; }
 .episode-list small { display: block; margin-left: 28px; }
-.popup-page { min-width: 228px; padding: 12px; }
-.popup-page nav { display: grid; gap: 10px; }

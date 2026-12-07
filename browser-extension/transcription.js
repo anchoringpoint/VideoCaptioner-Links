@@ -4,6 +4,7 @@
   const queueAlarm = "vcl-watch-later-queue";
   const syncAlarm = "vcl-watch-later-sync";
   const optionsPage = chrome.runtime.getURL("options.html");
+  const popupPage = chrome.runtime.getURL("popup.html");
   const workbenchPage = chrome.runtime.getURL("workbench.html");
   const collectionPage = chrome.runtime.getURL("collection.html");
   const retryMinutes = [1, 5, 30, 120, 1440];
@@ -455,6 +456,28 @@
     }
     return {queued: task && pending(task) && (!task.automatic
       || (watchLaterAuto !== false && watchLaterSync?.ok)) ? task.status : undefined};
+  }
+
+  async function popupSnapshot(message) {
+    const [snapshot, {watchLaterMemberUrls = []}, tab] = await Promise.all([
+      queueSnapshot(), chrome.storage.local.get("watchLaterMemberUrls"),
+      Number.isInteger(message.tabId) ? chrome.tabs.get(message.tabId).catch(() => null) : null,
+    ]);
+    const members = new Set(watchLaterMemberUrls);
+    const queue = snapshot.queue.filter(task => !task.collectionTask || members.has(task.url));
+    const active = queue.find(task => task.status === "running" && task.progress?.step !== "paused");
+    const video = vclVideoPage(tab?.url);
+    let caption;
+    if (video && video.url === message.url) {
+      const state = await subtitleStatus(video);
+      caption = {cached: Boolean(state.saved), queued: state.queued};
+    }
+    return {
+      caption, automatic: snapshot.automatic, syncFailed: snapshot.sync?.ok === false,
+      ready: queue.filter(task => task.status === "ready").length,
+      waiting: queue.filter(task => task.status === "queued" || task.progress?.step === "paused").length,
+      running: active && {title: active.title, progress: active.progress},
+    };
   }
 
   async function lookupSubtitle(tabId, video, signal, language, modelSource) {
@@ -909,6 +932,10 @@
   });
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender.id === chrome.runtime.id && sender.url === popupPage && message?.type === "vcl-popup-snapshot") {
+      popupSnapshot(message).then(reply, error => reply({error: error.message}));
+      return true;
+    }
     if (sender.id === chrome.runtime.id && sender.url?.split("#")[0] === collectionPage
       && ["vcl-collection-open", "vcl-collection-status", "vcl-collection-enqueue", "vcl-collection-notes"].includes(message?.type)) {
       handleCollection(message, sender).then(reply, error => reply({error: error.message}));

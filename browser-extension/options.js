@@ -18,6 +18,8 @@ let savingAutomatic = false;
 let automaticRevision = 0;
 let savedAiAnswerLanguage = vclDefaultAiAnswerLanguage;
 let answerLanguageRevision = 0;
+let modeRevision = 0;
+let savedMode = "quiet";
 
 function feedback(element, message, state = "success") {
   element.dataset.state = state;
@@ -93,11 +95,18 @@ for (const [control, key, property] of [
 ]) {
   control.disabled = false;
   let saved = control[property];
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[key]) return;
+    const value = changes[key].newValue;
+    saved = key === "aiSummaryPlatform" ? (vclAiPlatforms.has(value) ? value : "deepseek")
+      : key === "aiAutoSend" ? value === true : (typeof value === "string" ? value : "");
+    control[property] = saved;
+  });
   control.addEventListener("change", async () => {
+    const value = control[property];
     control.disabled = true;
     try {
-      await chrome.storage.local.set({[key]: control[property]});
-      saved = control[property];
+      await chrome.storage.local.set({[key]: value});
       feedback(status, "AI 总结设置已保存。");
     } catch {
       control[property] = saved;
@@ -127,6 +136,11 @@ function showSavedAutomatic(value) {
   automatic.disabled = savingAutomatic;
 }
 
+function showBackgroundMode(value) {
+  savedMode = value === "fast" ? "fast" : "quiet";
+  backgroundMode.value = savedMode;
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes.watchLaterAuto) {
@@ -138,10 +152,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
     answerLanguageRevision++;
     showAiAnswerLanguage(changes.aiAnswerLanguage.newValue);
   }
+  if (changes.backgroundTranscriptionMode) {
+    modeRevision++;
+    showBackgroundMode(changes.backgroundTranscriptionMode.newValue);
+  }
 });
 
 const initialAutomaticRevision = automaticRevision;
 const initialAnswerLanguageRevision = answerLanguageRevision;
+const initialModeRevision = modeRevision;
 try {
   const settings = await chrome.storage.local.get([
     "transcriptionLanguage", "watchLaterAuto", "backgroundTranscriptionMode", "aiAnswerLanguage",
@@ -150,7 +169,7 @@ try {
   if (["zh", "en", "ja"].includes(transcriptionLanguage)) language.value = transcriptionLanguage;
   if (initialAutomaticRevision === automaticRevision) showSavedAutomatic(watchLaterAuto);
   if (initialAnswerLanguageRevision === answerLanguageRevision) showAiAnswerLanguage(settings.aiAnswerLanguage);
-  backgroundMode.value = backgroundTranscriptionMode === "fast" ? "fast" : "quiet";
+  if (initialModeRevision === modeRevision) showBackgroundMode(backgroundTranscriptionMode);
 } catch {
   feedback(status, "无法读取设置。", "error");
   if (savedAutomatic === undefined) {
@@ -212,6 +231,7 @@ backgroundMode.addEventListener("change", async () => {
     await chrome.storage.local.set({backgroundTranscriptionMode: backgroundMode.value});
     feedback(modeStatus, "后台转录模式已保存，下一个任务生效。");
   } catch {
+    backgroundMode.value = savedMode;
     feedback(modeStatus, "设置保存失败，请重试。", "error");
   }
 });

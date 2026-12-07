@@ -344,5 +344,10 @@
     void loadQueue();
     refreshTimer = setInterval(loadQueue, 2000);
   });
+  function openLinkedQueue() {
+    if (location.hash === "#vcl-watch-details") details.open = true;
+  }
+  window.addEventListener("hashchange", openLinkedQueue);
+  openLinkedQueue();
   void refreshBadge();
 })();
