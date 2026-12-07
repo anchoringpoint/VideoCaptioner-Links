@@ -1,6 +1,6 @@
 # VideoCaptioner Links 浏览器扩展
 
-[下载 Chrome / Edge 扩展 v0.5.15](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.15) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
+[下载 Chrome / Edge 扩展 v0.5.16](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.16) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
 
 在 B 站或 YouTube 视频页，点击播放器左侧的「复制字幕给 AI」。左侧空间不足时，按钮会放在播放器下方靠左。复制内容包含视频标题、可获取的简介和字幕，最后一行默认是「用简体中文回答」。点击工具栏里的扩展图标，可在「AI 回答语言」选择 English、繁體中文、日本語等选项，下次复制时就会使用新的提示语。
 
