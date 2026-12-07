@@ -1,10 +1,27 @@
-import {hasSpeechInput, mergeSegments, planSegments, SAMPLE_RATE, splitSegment} from "./audio-segments.js";
+import {hasSpeechInput, mergeSegments, planSegments, SAMPLE_RATE} from "./audio-segments.js";
+import {modelStatus} from "./model-manager.js";
+import {idleRelease} from "./idle-release.js";
 
 const INFERENCE_STEP_TIMEOUT_MS = 120_000;
 const MAX_AUDIO_DOWNLOAD_BYTES = 192 * 1024 * 1024;
 const AUDIO_TOO_LARGE = "音轨超过扩展的 192 MB 下载上限。可复制原视频链接，用桌面版转录。";
 let active;
 let paused;
+let worker;
+const idle = idleRelease(() => {
+  stopWorker(true);
+  void chrome.runtime.sendMessage({type: "vcl-offscreen-idle"}).catch(() => {});
+});
+
+function stopWorker(graceful = false) {
+  if (graceful) worker?.postMessage({type: "dispose"});
+  else worker?.terminate();
+  worker = undefined;
+}
+
+function scheduleIdle() {
+  if (!active && !paused) idle.schedule();
+}
 
 function report(job, state) {
   if (job.controller.signal.aborted) return;
@@ -15,11 +32,10 @@ function report(job, state) {
   }).catch(() => {});
 }
 
-function pauseAtBoundary(job, releaseWorker) {
+function pauseAtBoundary(job) {
   if (!job.pauseRequested) return;
   const {signal} = job.controller;
   signal.throwIfAborted();
-  releaseWorker?.();
   job.pauseRequested = false;
   paused = job;
   active = undefined;
@@ -128,7 +144,7 @@ async function decodeTrack(blob) {
   return samples;
 }
 
-function infer(worker, samples, job, threads, onStep) {
+function infer(worker, samples, job, onStep) {
   const {signal} = job.controller;
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
@@ -162,7 +178,7 @@ function infer(worker, samples, job, threads, onStep) {
     worker.onerror = event => end(undefined, new Error(event.message || "本地识别进程异常。", {cause: "model"}));
     try {
       const clip = samples.slice();
-      worker.postMessage({samples: clip, language: job.language, threads, lowUsage: job.lowUsage}, [clip.buffer]);
+      worker.postMessage({samples: clip, language: job.language, lowUsage: job.lowUsage}, [clip.buffer]);
     } catch (error) {
       end(undefined, error);
     }
@@ -192,8 +208,6 @@ async function recognize(job, samples, saved) {
   let covered = partialSegments.at(-1)?.end ?? 0;
   let measuredSamples = 0;
   let measuredMs = 0;
-  let threads = job.lowUsage ? 1 : 4;
-  let worker;
 
   function update(step = "recognizing") {
     const remainingSeconds = measuredSamples
@@ -203,11 +217,6 @@ async function recognize(job, samples, saved) {
       total: partialSegments.length + pendingSegments.length, resumed, degraded, remainingSeconds});
   }
 
-  function stopWorker() {
-    worker?.terminate();
-    worker = undefined;
-  }
-
   async function checkpoint() {
     signal.throwIfAborted();
     await saveSubtitleDraft(job.draftKey, draft);
@@ -215,48 +224,34 @@ async function recognize(job, samples, saved) {
   }
 
   update(resumed ? "resuming" : "recognizing");
-  try {
-    while (pendingSegments.length) {
-      signal.throwIfAborted();
-      await pauseAtBoundary(job, stopWorker);
-      const segment = pendingSegments[0];
-      const {start, end} = segment;
-      const clip = samples.subarray(start, end);
-      let result = {text: ""};
-      if (hasSpeechInput(clip)) {
-        const startedAt = performance.now();
-        try {
-          worker ??= new Worker("inference-worker.js", {type: "module"});
-          result = await infer(worker, clip, job, threads, update);
-        } catch (error) {
-          stopWorker();
-          signal.throwIfAborted();
-          if (error.cause === "model") throw new Error("本地模型加载失败，请重新加载完整的扩展包。");
-          if (error.name === "TimeoutError") threads = Math.min(threads, 2);
-          console.warn("VideoCaptioner transcription window:", error);
-          result = {text: "", degraded: true};
-        }
-        measuredMs += performance.now() - startedAt;
-        if (result.degraded) {
-          const children = splitSegment(samples, segment);
-          if (children) {
-            pendingSegments.splice(0, 1, ...children);
-            await checkpoint();
-            update("splitting");
-            continue;
-          }
-        }
-        measuredSamples += end - start;
+  while (pendingSegments.length) {
+    signal.throwIfAborted();
+    await pauseAtBoundary(job);
+    const segment = pendingSegments[0];
+    const {start, end} = segment;
+    const clip = samples.subarray(start, end);
+    let result = {text: ""};
+    if (hasSpeechInput(clip)) {
+      const startedAt = performance.now();
+      try {
+        worker ??= new Worker("inference-worker.js", {type: "module"});
+        result = await infer(worker, clip, job, update);
+      } catch (error) {
+        stopWorker();
+        signal.throwIfAborted();
+        if (error.cause === "model") throw new Error("SenseVoice 模型加载失败，请在扩展选项中重新下载或导入。");
+        console.warn("VideoCaptioner transcription window:", error);
+        result = {text: "", degraded: true};
       }
-      partialSegments.push({start, end, text: result.text, ...(result.degraded ? {degraded: true} : {})});
-      pendingSegments.shift();
-      covered = end;
-      if (result.degraded) degraded += 1;
-      await checkpoint();
-      update();
+      measuredMs += performance.now() - startedAt;
+      measuredSamples += end - start;
     }
-  } finally {
-    stopWorker();
+    partialSegments.push({start, end, text: result.text, ...(result.degraded ? {degraded: true} : {})});
+    pendingSegments.shift();
+    covered = end;
+    if (result.degraded) degraded += 1;
+    await checkpoint();
+    update();
   }
   return draftResult(job, draft);
 }
@@ -265,7 +260,11 @@ async function run(job) {
   const {signal} = job.controller;
   let result;
   try {
-    const draft = await readSubtitleDraft(job.draftKey);
+    let draft = await readSubtitleDraft(job.draftKey);
+    if (!draft && job.legacyDraftKey) {
+      draft = await readSubtitleDraft(job.legacyDraftKey);
+      if (draft) await saveSubtitleDraft(job.draftKey, draft, job.legacyDraftKey);
+    }
     signal.throwIfAborted();
     if (draft && !draft.pendingSegments.length) {
       await report(job, draftResult(job, draft));
@@ -292,21 +291,32 @@ async function run(job) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.target !== "vcl-offscreen" || sender.url !== chrome.runtime.getURL("bilibili.js")) return false;
-  if (message.type === "status" || message.type === "paused") {
+  if (message.type === "model-status") {
+    modelStatus().then(reply);
+    return true;
+  } else if (message.type === "defer-close") {
+    scheduleIdle();
+    reply(Boolean(worker));
+  } else if (message.type === "status" || message.type === "paused") {
     const job = message.type === "status" ? active : paused;
     if (job) {
       const {id, tabId, url, queued, state, cacheKeys, language, source, draftKey} = job;
       reply({id, tabId, url, queued, state, cacheKeys, language, source, draftKey});
     } else reply(null);
   } else if (message.type === "start" && !active) {
-    const {id, tabId, url, media, language, source, cacheKeys, draftKey, queued, lowUsage} = message;
-    active = {id, tabId, url, media, language, source, cacheKeys, draftKey, queued, lowUsage,
+    idle.cancel();
+    const {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage} = message;
+    active = {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage,
       controller: new AbortController()};
     void run(active);
     reply(true);
   } else if (active && active.id === message.id && ["cancel", "release"].includes(message.type)) {
-    if (message.type === "cancel") active.controller.abort();
+    if (message.type === "cancel") {
+      active.controller.abort();
+      stopWorker();
+    }
     active = undefined;
+    scheduleIdle();
     reply(true);
   } else if (message.type === "pause" && active?.id === message.id && active.queued && !paused) {
     active.pauseRequested = true;
@@ -319,6 +329,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   } else if (message.type === "cancel" && paused?.id === message.id) {
     paused.controller.abort();
     paused = undefined;
+    scheduleIdle();
     reply(true);
   } else reply(false);
   return false;

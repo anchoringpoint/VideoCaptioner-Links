@@ -2,7 +2,7 @@
 
 **Chrome / Edge 扩展，在 B 站和 YouTube 播放页一键复制字幕给 AI。**
 
-把 B 站视频加入「稍后再看」，扩展会在后台提前准备字幕。打开视频后，一次复制标题、可获取的简介和字幕全文，直接粘贴到 AI Chat。免费开源，缺字幕时可在浏览器里用本地 Whisper 转录。
+把 B 站视频加入「稍后再看」，扩展会在后台提前准备字幕。打开视频后，一次复制标题、可获取的简介和字幕全文，直接粘贴到 AI Chat。免费开源，首次安装 SenseVoice 模型后即可在浏览器里本地转录。
 
 **[下载 Chrome / Edge 扩展](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest)** · [安装与更新指南](browser-extension/README.md) · [问题反馈](https://github.com/anchoringpoint/VideoCaptioner-Links/issues)
 
@@ -22,7 +22,7 @@ YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会
 
 ## 源码与文档
 
-扩展源码位于 [browser-extension/](browser-extension/)；运行 `python scripts/build_browser_extension.py` 可构建带离线模型的扩展包。[项目文档索引](docs/README.md)
+扩展源码位于 [browser-extension/](browser-extension/)。运行 `python scripts/build_browser_extension.py` 可构建扩展包，用户可在扩展选项按需安装模型。[项目文档索引](docs/README.md)
 
 需要批量粘贴链接、处理播放列表或下载视频时，可使用 [Windows 桌面版与 CLI](docs/guide/desktop.md)。
 

@@ -1,50 +1,37 @@
-import {loadModel, recognizeSegment} from "./whisper.js";
+import {init, transcribeSegment, dispose} from "./asr-engine.js";
+import {openModel} from "./model-manager.js";
+import {SAMPLE_RATE} from "./audio-segments.js";
 
-let model;
-
+let ready = false;
 let nextWindowAt = 0;
 
-// Report each decoding attempt and throttle between attempts in low-usage mode.
-function trackGeneration(generate, lowUsage, step) {
-  return async (...args) => {
+self.onmessage = async ({data: {samples, language, lowUsage, type}}) => {
+  if (type === "dispose") {
+    try {
+      dispose();
+    } finally {
+      self.close();
+    }
+    return;
+  }
+  try {
+    if (!ready) {
+      postMessage({step: "loading"});
+      await init(await openModel());
+      ready = true;
+    }
     const waitMs = Math.ceil(nextWindowAt - performance.now());
     if (lowUsage && waitMs > 0) {
       postMessage({step: "cooling", waitMs});
       await new Promise(resolve => setTimeout(resolve, waitMs));
     }
-    postMessage({step});
-    const started = performance.now();
-    try {
-      return await generate(...args);
-    } finally {
-      const finished = performance.now();
-      // Rest about twice as long as the window took to generate.
-      nextWindowAt = finished + 2 * (finished - started);
-    }
-  };
-}
-
-self.onmessage = async ({data: {samples, language, threads, lowUsage}}) => {
-  let step = "loading";
-  try {
-    if (!model) {
-      postMessage({step});
-      model = await loadModel(threads);
-    }
-    step = "recognizing";
-    const generate = model.model.generate;
-    model.model.generate = trackGeneration(generate.bind(model.model), lowUsage, step);
-    let result;
-    try {
-      result = await recognizeSegment(model, samples, language, undefined, () => {
-        model.model.generate = trackGeneration(generate.bind(model.model), lowUsage, "retrying");
-      });
-    } finally {
-      model.model.generate = generate;
-    }
+    postMessage({step: "recognizing"});
+    const start = performance.now();
+    const result = transcribeSegment(samples, SAMPLE_RATE, language);
+    const finish = performance.now();
+    nextWindowAt = finish + 2 * (finish - start);
     postMessage({result});
   } catch (error) {
-    console.warn("VideoCaptioner inference worker:", error);
-    postMessage({error: error.message, loading: step === "loading"});
+    postMessage({error: error.message, loading: !ready || /模型无法初始化/.test(error.message)});
   }
 };

@@ -53,6 +53,7 @@
     let paused = 0;
     let failed = 0;
     let ready = 0;
+    let missingModel = 0;
     for (const task of queue) {
       if (task.source === "site") continue;
       if (task.status === "running") running += 1;
@@ -62,11 +63,13 @@
       }
       if (task.status === "error") failed += 1;
       if (task.status === "ready") ready += 1;
+      if (task.status === "model-required") missingModel += 1;
     }
     const active = [
       running ? `进行中 ${running}` : "",
       waiting ? `排队 ${waiting}` : "",
       failed ? `失败 ${failed}` : "",
+      missingModel ? `待安装模型 ${missingModel}` : "",
     ].filter(Boolean).join(" · ");
     const label = active || (paused ? `已暂停 ${paused}` : lastSync?.ok === false ? "未同步"
       : ready ? `已完成 ${ready}` : "暂无任务");
@@ -205,8 +208,7 @@
       if (state?.completed !== undefined) {
         const minutes = Math.ceil(state.remainingSeconds / 60);
         const step = {
-          cooling: "低占用等待", loading: "加载模型", retrying: "同窗重识别",
-          splitting: "拆分当前窗口", resuming: "从草稿继续",
+          cooling: "低占用等待", loading: "加载模型", resuming: "从草稿继续",
         }[state.step] ?? "识别语音";
         return [
           `${step} · ${state.completed}/${state.total} 段`,
@@ -226,6 +228,7 @@
     }
     return {
       queued: "等待检查站内字幕",
+      "model-required": task.message || "等待安装 SenseVoice 模型",
       ready: task.degradedSegments ? `已保存 · ${task.degradedSegments} 段识别异常` : "已保存全文",
       canceled: task.automatic ? "已暂停，可手动重试" : "已取消",
       error: task.message || "处理失败，请重试。",
@@ -284,7 +287,7 @@
       row.node.dataset.status = task.status;
       const description = describe(task);
       if (row.detail.textContent !== description) row.detail.textContent = description;
-      row.action.hidden = task.status === "ready";
+      row.action.hidden = ["ready", "model-required"].includes(task.status);
       const actionLabel = ["queued", "running"].includes(task.status)
         ? (task.automatic ? "暂停" : "取消") : "重试";
       if (row.action.textContent !== actionLabel) row.action.textContent = actionLabel;

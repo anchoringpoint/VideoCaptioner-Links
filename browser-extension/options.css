@@ -138,8 +138,9 @@ button:disabled, select:disabled, .switch:disabled { opacity: .55; }
 .id-row code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
 .compact-button { min-height: 29px; min-width: 64px; padding: 3px 8px; font-size: 12px; }
 .compact-button[data-state="copied"] { border-color: var(--success); color: var(--success); }
-#whisper-status[data-state="ready"] { color: var(--success); }
-#whisper-status[data-state="missing"], .feedback[data-state="error"] { color: var(--warning); }
+#model-summary[data-state="ready"] { color: var(--success); }
+#model-summary[data-state="damaged"], .feedback[data-state="error"] { color: var(--warning); }
+#model-progress { width: 100%; margin-top: 10px; accent-color: var(--accent); }
 
 .field {
   display: grid;

@@ -38,15 +38,20 @@ function readSubtitleDraft(key) {
   return subtitleTransaction(["drafts"], "readonly", transaction => transaction.objectStore("drafts").get(key));
 }
 
-function saveSubtitleDraft(key, draft) {
+function saveSubtitleDraft(key, draft, oldKey) {
   const savedAt = Date.now();
-  return subtitleTransaction(["drafts"], "readwrite",
-    transaction => transaction.objectStore("drafts").put({...draft, savedAt}, key));
+  return subtitleTransaction(["drafts"], "readwrite", transaction => {
+    const store = transaction.objectStore("drafts");
+    store.put({...draft, savedAt}, key);
+    if (oldKey) store.delete(oldKey);
+  });
 }
 
 function readSavedSubtitle(url, language) {
   return subtitleStore("readonly", store => {
-    const requests = ["site", "manual", language].map(source => store.get(`${source}:${url}`));
+    const legacy = url.startsWith("https://www.bilibili.com/") ? "zh" : "en";
+    const sources = language === "auto" ? ["site", "manual", "auto", legacy] : ["site", "manual", language];
+    const requests = sources.map(source => store.get(`${source}:${url}`));
     return {get result() { return requests.find(request => request.result)?.result; }};
   });
 }

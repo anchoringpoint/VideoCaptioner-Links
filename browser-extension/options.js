@@ -76,23 +76,8 @@ async function showInstallSource() {
   }
 }
 
-async function showWhisper() {
-  const status = document.getElementById("whisper-status");
-  try {
-    const response = await fetch(chrome.runtime.getURL("whisper-model-info.json"));
-    if (!response.ok) throw new Error();
-    const {name, weightBytes, files} = await response.json();
-    const probes = await Promise.all(files.map(file => fetch(chrome.runtime.getURL(file), {method: "HEAD"})));
-    if (!probes.length || !probes.every(probe => probe.ok)) throw new Error();
-    feedback(status, `${name} · 已随扩展安装 · ${size(weightBytes).replace(" ", "\u00a0")}`, "ready");
-  } catch {
-    feedback(status, "本地模型文件缺失，请使用完整发布包。", "missing");
-  }
-}
-
 showMetadata();
 void showInstallSource();
-void showWhisper();
 
 for (const [code, {label}] of vclAiAnswerLanguages) {
   const option = new Option(code === vclDefaultAiAnswerLanguage ? `${label}（默认）` : label, code);

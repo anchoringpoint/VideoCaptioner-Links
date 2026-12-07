@@ -8,7 +8,8 @@
   const PARTIAL_TRANSCRIPTION_MESSAGE = "部分片段识别失败或出现重复，请重试以获取完整字幕。";
   const SUBTITLE_LOOKUP_TIMEOUT_MS = 25_000;
   const WATCH_LATER_OPEN_SYNC_MS = 15_000;
-  const supportedLanguages = ["zh", "en", "ja"];
+  const supportedLanguages = ["auto", "zh", "en", "ja"];
+  const modelRequiredMessage = "请在扩展选项中下载或导入 SenseVoice 模型，再开始本地转录。";
   const subtitleLookups = new Map();
   let lastWatchLaterOpenSync = -Infinity;
   let starting;
@@ -70,7 +71,7 @@
     closing = (async () => {
       if (await hasJobPage()) {
         if (await jobPage("status") || await jobPage("paused")) return;
-        await chrome.offscreen.closeDocument();
+        if (!await jobPage("defer-close")) await chrome.offscreen.closeDocument();
       }
       await audioReferer();
     })().catch(error => console.warn("VideoCaptioner background cleanup:", error))
@@ -118,10 +119,10 @@
     throw new Error("YouTube 未提供可直接下载的音轨。可复制原视频链接，用 VideoCaptioner 桌面版后台下载转录。");
   }
 
-  async function languageFor(video) {
+  async function languageFor() {
     const {transcriptionLanguage} = await chrome.storage.local.get("transcriptionLanguage").catch(() => ({}));
     return supportedLanguages.includes(transcriptionLanguage)
-      ? transcriptionLanguage : video.site === "bilibili" ? "zh" : "en";
+      ? transcriptionLanguage : "auto";
   }
 
   async function start(tabId, video, queued, checkedPart, requestedLanguage) {
@@ -132,7 +133,7 @@
       await closing;
       if (await jobStatus()) return {busy: true};
       await showState(tabId, video.url, {phase: "resolving"});
-      const language = requestedLanguage ?? await languageFor(video);
+      const language = requestedLanguage ?? await languageFor();
       const cached = queued && await readSavedSubtitle(video.url, language);
       if (cached) return {ready: true, source: cached.source, degradedSegments: cached.degradedSegments};
       const part = checkedPart ?? (video.site === "bilibili" ? await bilibiliPart(new URL(video.url)) : null);
@@ -140,6 +141,8 @@
       const canonicalUrl = cacheKeys.find(url => url.includes("/video/BV")) ?? cacheKeys[0];
       const source = requestedLanguage ? "manual" : language;
       const draftKey = `${requestedLanguage ? "manual:" : ""}${language}:${part?.cid ?? ""}:${canonicalUrl}`;
+      const legacyDraftKey = !requestedLanguage && language === "auto"
+        ? `${video.site === "bilibili" ? "zh" : "en"}:${part?.cid ?? ""}:${canonicalUrl}` : undefined;
       if (part && !checkedPart) {
         const subtitles = await readBilibiliSubtitles(part);
         if (subtitles) {
@@ -151,19 +154,21 @@
         ? await chrome.storage.local.get("backgroundTranscriptionMode").catch(() => ({})) : {};
       const lowUsage = Boolean(queued) && backgroundTranscriptionMode !== "fast";
       if (task.canceled) return {canceled: true};
-      const media = part ? await bilibiliAudio(part, lowUsage) : await youtubeAudio(tabId, video);
-      if (task.canceled) return {canceled: true};
       if (!await hasJobPage()) {
         await chrome.offscreen.createDocument({
           url: "offscreen.html", reasons: ["BLOBS"],
           justification: "在浏览器内处理已下载的音频并本地转录。",
         });
       }
+      const model = await jobPage("model-status");
+      if (model?.state !== "ready") return {modelRequired: true, error: modelRequiredMessage};
+      if (task.canceled) return {canceled: true};
+      const media = part ? await bilibiliAudio(part, lowUsage) : await youtubeAudio(tabId, video);
       if (video.site === "bilibili") await audioReferer(media.urls);
       if (task.canceled) return {canceled: true};
       const response = await jobPage("start", {
         id: task.id, tabId, url: video.url, media, language, source, cacheKeys, queued: Boolean(queued),
-        lowUsage, draftKey,
+        lowUsage, draftKey, legacyDraftKey,
       });
       if (response !== true) throw new Error("无法启动本地转录，请稍后重试。");
       return {ok: true};
@@ -292,7 +297,9 @@
         } else {
           const result = await start(tabId, video, undefined, part, language);
           if (result.busy) return true;
-          if (result.error) await showState(tabId, video.url, {phase: "error", message: result.error});
+          if (result.error) await showState(tabId, video.url, {
+            phase: result.modelRequired ? "model-required" : "error", message: result.error,
+          });
           running = result.ok;
         }
       }
@@ -341,7 +348,7 @@
       await saveQueue(queue);
       const result = await start(undefined, vclVideoPage(item.url), item);
       if (result.ok) return;
-      updateTask(item, result.busy ? "queued" : result.ready ? "ready" : "error", result.error);
+      updateTask(item, modelQueueStatus(result), result.error);
       if (result.ready) {
         item.source = result.source;
         item.degradedSegments = result.degradedSegments;
@@ -365,7 +372,7 @@
   }
 
   async function subtitleStatus(video) {
-    const language = await languageFor(video);
+    const language = await languageFor();
     const saved = await readSavedSubtitle(video.url, language).catch(() => undefined);
     if (saved) return {saved};
     if (video.site !== "bilibili") return {};
@@ -541,10 +548,10 @@
         if (automatic) {
           const known = new Map(queue.map(task => [task.url, task]));
           const keys = await savedSubtitleKeys();
-          const language = await languageFor({site: "bilibili"});
+          const language = await languageFor();
           for (const entry of items) {
             const previous = entry.urls.map(url => known.get(url)).find(Boolean);
-            const source = ["site", "manual", language].find(candidate =>
+            const source = ["site", "manual", language, ...(language === "auto" ? ["zh"] : [])].find(candidate =>
               entry.urls.some(url => keys.has(`${candidate}:${url}`)));
             if (!previous) {
               const item = queueItem(entry, true);
@@ -556,7 +563,7 @@
             } else {
               previous.urls = entry.urls;
               if (previous.status === "ready" && !source) updateTask(previous, "queued");
-              if (source && ["ready", "canceled", "error", "queued"].includes(previous.status)) {
+              if (source && ["ready", "canceled", "error", "queued", "model-required"].includes(previous.status)) {
                 updateTask(previous, "ready");
                 if (source !== previous.source) delete previous.degradedSegments;
                 previous.source = source;
@@ -650,6 +657,12 @@
     if (area === "local" && (changes.watchLaterAuto || changes.transcriptionLanguage)) {
       void startWatching().catch(() => {});
     }
+    if (area === "local" && changes.localModelState?.newValue?.ready) {
+      void serialQueue(async () => {
+        const queue = await readQueue();
+        if (wakeModelTasks(queue, updateTask)) await saveQueue(queue);
+      }).then(runQueue).catch(() => {});
+    }
   });
 
   async function cacheSettings(clear) {
@@ -677,9 +690,10 @@
       return {canceled: true, message: "播放页正在切换，请在当前视频重新点击。"};
     }
     if (message.type === "vcl-subtitle-status") return subtitleStatus(video);
+    if (message.type === "vcl-open-model-settings") return chrome.runtime.openOptionsPage();
     if (message.type === "vcl-transcribe") {
       if (message.language !== undefined && !supportedLanguages.includes(message.language)) {
-        return {error: "请选择中文、日语或英语。"};
+        return {error: "请选择自动识别、中文、日语或英语。"};
       }
       return requestSubtitle(tabId, video, message.language);
     }
@@ -687,6 +701,10 @@
   }
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type === "vcl-offscreen-idle" && sender.url === offscreenPage) {
+      void closeIdle();
+      return false;
+    }
     if (message?.type === "vcl-offscreen-paused" && sender.url === offscreenPage) {
       runQueue().then(() => reply(true), () => reply(false));
       return true;
@@ -715,7 +733,8 @@
       return true;
     }
     if (sender.frameId !== 0 || sender.id !== chrome.runtime.id || sender.tab?.id === undefined) return false;
-    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status"].includes(message?.type)) {
+    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status",
+      "vcl-open-model-settings"].includes(message?.type)) {
       return false;
     }
     handleVideoMessage(message, sender.tab.id).then(reply, error => reply({

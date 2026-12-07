@@ -19,7 +19,7 @@
   retrySummary.textContent = "重新转录";
   const retryLanguage = document.createElement("select");
   retryLanguage.setAttribute("aria-label", "重新转录的音轨语言");
-  for (const [value, label] of [["zh", "中文"], ["ja", "日语"], ["en", "英语"]]) {
+  for (const [value, label] of [["auto", "自动识别"], ["zh", "中文"], ["ja", "日语"], ["en", "英语"]]) {
     retryLanguage.add(new Option(label, value));
   }
   const retryStart = document.createElement("button");
@@ -31,6 +31,11 @@
   cancel.className = "vcl-link";
   cancel.textContent = "取消转录";
   cancel.hidden = true;
+  const modelSetup = document.createElement("button");
+  modelSetup.type = "button";
+  modelSetup.className = "vcl-link";
+  modelSetup.textContent = "安装语音模型";
+  modelSetup.hidden = true;
   const status = document.createElement("span");
   status.setAttribute("role", "status");
   const progress = document.createElement("progress");
@@ -38,7 +43,7 @@
   progress.hidden = true;
   const metrics = document.createElement("span");
   metrics.className = "vcl-metrics";
-  root.append(copy, copyLink, retry, cancel, progress, status, metrics);
+  root.append(copy, copyLink, retry, cancel, modelSetup, progress, status, metrics);
 
   let displayedKey = "";
   let watchLaterSelection;
@@ -155,6 +160,7 @@
       copy.textContent = LABEL;
       copyLink.hidden = !page?.watchLater;
       cancel.hidden = true;
+      modelSetup.hidden = true;
       jobPhase = undefined;
       recordedSubtitle = undefined;
       updateRetry();
@@ -349,6 +355,7 @@
     copy.disabled = foreground || ["checking", "priority", "queued"].includes(jobPhase);
     copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
     cancel.hidden = !foreground && !["checking", "priority"].includes(jobPhase);
+    modelSetup.hidden = jobPhase !== "model-required";
     copyLink.hidden = !currentVideo()?.watchLater && !offerTranscription && !["error", "canceled"].includes(jobPhase);
     const warning = subtitleWarning(message);
     updateRetry();
@@ -362,10 +369,10 @@
         : message.storageWarning || "字幕已就绪，可点击复制。",
       canceled: message.message || "已取消本次请求。",
       error: message.message,
+      "model-required": message.message,
     }[jobPhase] ?? "";
     const step = {
       decoding: "正在解码已下载的音轨…", loading: "正在加载本地语音模型…", recognizing: "正在识别语音…",
-      retrying: "正在重识别当前窗口…", splitting: "正在按音量谷底拆分当前窗口…",
       resuming: "正在从已保存的片段继续…", cooling: "低占用等待…",
     }[message.step];
     const nextStatus = step && foreground ? `优先转录 · ${step}` : step || text;
@@ -433,8 +440,12 @@
   }
 
   retrySummary.addEventListener("click", () => {
-    if (!retry.open) retryLanguage.value = ["zh", "ja", "en"].includes(recordedSubtitle?.language)
-      ? recordedSubtitle.language : currentVideo()?.site === "youtube" ? "en" : "zh";
+    if (!retry.open) retryLanguage.value = "auto";
+  });
+  modelSetup.addEventListener("click", event => {
+    const video = currentVideo();
+    if (!event.isTrusted || !video) return;
+    void sendBackground({type: "vcl-open-model-settings", url: video.url}).catch(() => {});
   });
   retryStart.addEventListener("click", event => {
     const video = currentVideo();

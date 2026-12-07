@@ -3,7 +3,6 @@ const TARGET = 25 * SAMPLE_RATE;
 const SEARCH = 3 * SAMPLE_RATE;
 const FRAME = SAMPLE_RATE / 20;
 const VALLEY_FRAMES = 4;
-const MIN_SPLIT = 3 * SAMPLE_RATE;
 
 export function hasSpeechInput(samples) {
   let energy = 0;
@@ -46,14 +45,6 @@ export function planSegments(samples) {
     start = end;
   }
   return segments;
-}
-
-export function splitSegment(samples, {start, end, child}) {
-  if (child || end - start < 2 * MIN_SPLIT) return null;
-  const midpoint = Math.floor((start + end) / 2);
-  const cut = quietCut(samples, midpoint, Math.max(start + MIN_SPLIT, midpoint - SEARCH),
-    Math.min(end - MIN_SPLIT, midpoint + SEARCH));
-  return [{start, end: cut, child: true}, {start: cut, end, child: true}];
 }
 
 export function mergeSegments(segments) {

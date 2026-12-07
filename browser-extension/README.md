@@ -22,9 +22,9 @@ VideoCaptioner Links 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIF
 
 扩展会直接使用可读取的站内字幕。站内字幕暂时读取失败时，后台会稍后复查。切换分 P 会读取对应的字幕。
 
-关闭 B 站标签页后，队列会在浏览器后台继续处理。退出浏览器会暂停处理，重新启动后未完成的视频会重新处理。
+关闭 B 站标签页后，队列会在浏览器后台继续处理。退出浏览器会暂停处理，重新启动后会从已保存的分片接着转录。
 
-后台转录默认使用「低占用」模式，优先下载码率较低的 B 站 AAC 音轨。识别在单个 CPU 线程上运行，并在识别窗口之间留出休息时间。可以在扩展选项切换到「优先速度」，从下一项后台任务生效。
+SenseVoice 使用单线程 WASM。「低占用」模式优先下载码率较低的 B 站 AAC 音轨，并在识别窗口之间留出休息时间。「优先速度」从下一项后台任务生效。
 
 ### 存储管理
 
@@ -36,13 +36,13 @@ VideoCaptioner Links 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIF
 
 1. 点击「复制字幕给 AI」。确认没有站内字幕时，扩展会优先转录当前视频，播放页会显示提示。正在转录的后台任务会在安全的分段处暂停，之后接着处理。
 2. 页面显示分段识别进度，并在识别一段后估算剩余时间。完成后再次点击「复制字幕给 AI」。等待时可以暂停视频，也可以切换到其他标签页。
-3. B 站默认中文，YouTube 默认英语。可以在扩展「选项」中选择中文、日语或英语。已有本地转录的播放页可点「重新转录」，为当前视频单独选择音轨语言。
+3. 默认自动识别中文、英语、日语、韩语和粤语。已有本地转录的播放页可点「重新转录」，选择自动识别、中文、日语或英语。
 
 需要桌面版 Chrome 116 或同等 Chromium 版本。扩展会转录整个音轨，B 站分 P 视频处理当前分 P。从播放页直接开始的任务会在切换视频或关闭播放页时取消。模型和临时音轨留在本机。单条音轨超过 192 MiB 时，可复制原视频链接到桌面版转录。
 
 YouTube 优先读取站内字幕，并支持播放器提供直接下载地址的音轨或带音频的 MP4。只提供 SABR 分段播放流的视频可以复制原视频链接到 VideoCaptioner 桌面版，点击「获取字幕」，由 yt-dlp 下载后转录。
 
-从播放页主动开始的转录和后台的「优先速度」模式支持最多四个 CPU 线程，并优先下载码率较高的 B 站 AAC 音轨。检测到字幕陷入重复时，扩展会缩短窗口重识别，并提示仍可能漏句的段落。
+转录按约 25 秒的音量谷底切窗，跳过纯静音。只保存文本草稿及时间范围，断点恢复时跳过已完成的区间。遇到单窗运行错误时，结果会标注异常位置。队列空闲约 105 秒后释放模型内存。
 
 ## 初次安装到 Chrome 或 Edge
 
@@ -88,14 +88,17 @@ python scripts/build_browser_extension.py
 
 - YouTube 使用播放页的官方「显示文字稿」功能。结果以页面当前文字稿语言为准。
 - B 站读取当前分 P 的字幕轨。部分视频的字幕需要先登录 B 站。
-- 浏览器内转录使用本地 Whisper Base，提供中文、日语和英语选项。
+- 浏览器内转录使用本地 SenseVoice-Small。
 
 扩展在这两个网站的播放页显示复制按钮。字幕和简介由用户粘贴到自己的 AI 聊天工具。
 
 ## 模型与运行时
 
-扩展包内含 Whisper Base 多语言量化模型，通过 Transformers.js 和 ONNX Runtime Web 在本地运行。源码目录可用仓库根目录的 `python scripts/build_browser_extension.py` 生成含模型的 ZIP。
+扩展 ZIP 包含 sherpa-onnx 单线程 WASM 运行时。首次需要本地转录时，在扩展选项的「本地语音模型」中选择 Hugging Face 或 HF-Mirror 下载。也可以下载同版本的 `model.int8.onnx` 和 `tokens.txt`，点击「导入本地模型」同时选中两个文件。安装时会校验大小和 SHA-256。
 
-- [Whisper Base ONNX 模型](https://huggingface.co/Xenova/whisper-base)
-- [Transformers.js](https://github.com/huggingface/transformers.js)
-- [ONNX Runtime](https://github.com/microsoft/onnxruntime)
+本地模型约 240 MB，优先存放于浏览器的 OPFS，必要时使用 Cache API。同一模型版本可跨扩展升级复用。换模型版本后会提示安装，新模型就绪后清理旧模型。删除模型缓存时，字幕缓存继续保留。
+
+使用 `python scripts/build_browser_extension.py` 构建扩展 ZIP。缺少模型期间，站内字幕照常读取，需要本地转录的任务会等待安装。
+
+- [SenseVoice-Small 量化模型](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07)
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
