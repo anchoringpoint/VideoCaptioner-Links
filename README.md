@@ -1,14 +1,16 @@
 # VideoCaptioner Links
 
-**Chrome / Edge 扩展，在 B 站和 YouTube 播放页一键复制字幕给 AI。**
+**Chrome / Edge 扩展，一键把 B 站和 YouTube 的视频字幕交给 AI 总结。**
 
-把 B 站视频加入「稍后再看」，扩展会在后台提前准备字幕。打开视频后，一次复制标题、可获取的简介和字幕全文，直接粘贴到 AI Chat。免费开源，首次需要本地转录时会自动下载 SenseVoice 模型。
+把 B 站视频加入「稍后再看」，扩展会在后台提前准备字幕。打开视频后，从播放页或工具栏弹窗直达你选的 AI，也可以一次复制标题、可获取的简介和字幕全文。转录由浏览器本机的 SenseVoice-Small 完成，首次使用时按需下载模型。
+
+[观看 38 秒新版演示](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.7.4/promo-video.mp4)
 
 ## 下载与使用
 
 | 版本 | 适合场景 | 入口 |
 | --- | --- | --- |
-| Chrome / Edge 扩展 | 播放页一键复制字幕，后台为 B 站「稍后再看」备字幕 | [下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [安装与更新指南](browser-extension/README.md) |
+| Chrome / Edge 扩展 | 一键直达 AI 总结，后台为 B 站「稍后再看」备字幕 | [下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [安装与更新指南](browser-extension/README.md) |
 | Windows 桌面版 | 批量处理链接、播放列表和视频下载 | [下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) |
 | CLI | 用命令行转录、翻译、合成字幕或配音 | [本仓库 CLI 安装与使用](docs/cli.md) · [上游 PyPI 包](https://pypi.org/project/videocaptioner/) |
 
@@ -18,7 +20,17 @@
 
 1. 在手机或电脑的 B 站加入「稍后再看」。电脑上的扩展同步同一账号的列表，新加入的视频优先检查。
 2. 有站内字幕就直接读取；确认无字幕后，扩展在本机后台下载音轨、转录并保存文本。关闭视频网页后，浏览器仍能处理队列。
-3. 打开视频，可以点「复制字幕给 AI」，也可以点「直接用 AI 总结」，把材料填入选定的 AI 网页。回答语言默认是简体中文，可在扩展选项修改。
+3. 打开视频，从播放页点「直接用 AI 总结」，或从工具栏弹窗点「用 Gemini 总结」等快捷按钮。授权后扩展会自动填入标题、简介、全文和回答语言，默认由你检查后发送。材料同时已复制，随时可以手动粘贴。
+
+## 工具栏弹窗与统一队列
+
+<img src="docs/screenshots/popup-overview.png" alt="0.7.4 工具栏弹窗显示 Gemini 总结按钮、68% 转录进度与两条最近完成记录" width="360">
+
+- **弹窗**可切换默认 AI、后台转录模式和 B 站自动备字幕开关。当前任务显示进度，最近完成的两条结果可一键复制，点标题可打开原视频或本地结果。
+- **统一队列**在选项页汇总「稍后再看」、视频页和本地文件任务。本地任务可在当前后台分片结束后优先运行，原任务随后从断点继续。
+- **本地工作台**支持拖入 MP3、WAV、M4A、MP4 或 WebM，边转录边显示带时间戳的字幕、设备实时倍速和预计剩余时间。
+
+[查看统一队列](docs/screenshots/unified-queue.png) · [扩展选项](docs/screenshots/options-page.png) · [本地工作台](docs/screenshots/workbench-streaming.png)
 
 YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会在可直接获取音轨时提供本地转录。[字幕来源与平台限制](browser-extension/README.md#字幕来源)
 
