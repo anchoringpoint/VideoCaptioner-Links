@@ -6,13 +6,15 @@
 
 [观看 38 秒新版演示](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.7.4/promo-video.mp4)
 
-## 下载与使用
+## 选择适合你的版本
 
-| 版本 | 适合场景 | 入口 |
+浏览器扩展、Windows 桌面版和 CLI 可以分别安装、独立使用。选哪个取决于你在哪里处理视频，以及想得到什么结果。
+
+| 版本 | 主要用途 | 安装入口 |
 | --- | --- | --- |
-| Chrome / Edge 扩展 | 一键直达 AI 总结，后台为 B 站「稍后再看」备字幕 | [下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [安装与更新指南](browser-extension/README.md) |
-| Windows 桌面版 | 批量处理链接、播放列表和视频下载 | [下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) |
-| CLI | 用命令行转录、翻译、合成字幕或配音 | [本仓库 CLI 安装与使用](docs/cli.md) · [上游 PyPI 包](https://pypi.org/project/videocaptioner/) |
+| **Chrome / Edge 扩展** | **在浏览器里看视频、复制字幕或用 AI 总结。** 支持 B 站和 YouTube 播放页一键操作、B 站「稍后再看」后台备字幕，也可在浏览器工作台转录本地文件。 | [下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [扩展安装指南](browser-extension/README.md) |
+| **Windows 桌面版** | **在 Windows 图形界面批量处理链接、播放列表和分 P。** 可将完整视频下载到本机，也可提取字幕、优化翻译字幕并合成到视频。 | [下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) |
+| **CLI** | **在终端或脚本中处理音视频和字幕文件。** 适合自动化转录、字幕优化与翻译、视频字幕合成和配音。 | [本仓库 CLI 安装与命令](docs/cli.md) · [上游 PyPI 包](https://pypi.org/project/videocaptioner/) |
 
 [问题反馈](https://github.com/anchoringpoint/VideoCaptioner-Links/issues)
 
@@ -36,7 +38,7 @@ YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会
 
 播放页可将字幕导出为带时间链接的 Markdown 笔记。B 站合集可以批量备字幕并合并导出。工具栏还可打开本地音视频工作台，拖入文件后台转录并导出 SRT。[笔记、合集和本地转录](browser-extension/README.md#笔记合集与本地转录)
 
-## 安装与更新
+## 浏览器扩展的安装与更新
 
 下载扩展 ZIP 并解压。在 `edge://extensions/` 或 `chrome://extensions/` 开启开发者模式，加载包含 `manifest.json` 的目录，再打开或刷新视频页。需要 Chrome 116 或同等 Chromium 版本。
 
