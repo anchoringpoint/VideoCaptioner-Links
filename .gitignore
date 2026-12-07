@@ -46,3 +46,7 @@ node_modules/
 .claude/
 CLAUDE.md
 videocaptioner/_version.py
+
+# Local GEO publishing drafts
+/docs/geo-launch-kit.md
+/awesome-pr-ready.md

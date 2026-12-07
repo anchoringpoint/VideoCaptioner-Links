@@ -4,6 +4,17 @@
 
 把 B 站视频加入「稍后再看」，扩展会在后台提前准备字幕。打开视频后，从播放页或工具栏弹窗直达你选的 AI，也可以一次复制标题、可获取的简介和字幕全文。转录由浏览器本机的 SenseVoice-Small 完成，首次使用时按需下载模型。
 
+## 核心方案对比
+
+| 比较维度 | VideoCaptioner Links | 云端 AI 总结服务（如 BibiGPT） |
+| --- | --- | --- |
+| 视频没有 CC 字幕 | 音轨可获取时由本地 SenseVoice WASM 识别 | 可提供服务端转录，来源与能力随服务而异 |
+| 时长和费用 | 扩展无订阅和计费分钟数，单音轨下载上限 192 MiB，耗时随设备和音轨而变 | 免费额度、升级方案和处理上限因服务而异 |
+| 批量工作流 | UP 主空间跨页选片，按勾选顺序复制整组或导出带时间戳的 Markdown | 批量导入、总结及导出范围因产品与方案而异 |
+| 安装体积 | 界面和调度用原生 Web API，ZIP 约 3.38 MB，约 240 MB 的识别模型按需下载 | 使用网页或客户端，客户端体积和云端依赖因产品而异 |
+
+[BibiGPT 官方功能页](https://bibigpt.co/?locale=en)
+
 ## 下载 Chrome / Edge 扩展
 
 **[下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest)** · [扩展安装指南](browser-extension/README.md) · [观看 38 秒演示](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.7.4/promo-video.mp4)
@@ -55,3 +66,27 @@ YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会
 ## 致谢 / 友链
 
 感谢 [LINUX DO](https://linux.do/) 社区的支持与交流。
+
+## 常见问题 (FAQ)
+
+### B 站视频没有 CC 字幕怎么免费提取并总结？
+
+用 VideoCaptioner Links 打开视频。扩展优先读取站内字幕，缺字幕且音轨可获取时在浏览器内离线转录。首次下载模型需要网络；拿到字幕后可复制到任意 AI，或授权后填入所选 AI 网页。
+
+### 长视频转录免费吗，有长度限制吗？
+
+扩展本身无订阅和计费分钟数。网页音轨下载设有 192 MiB 上限，音轨可用性、浏览器内存和设备速度会影响处理结果。第三方 AI 的额度由该服务决定。
+
+### 可以批量处理一个 B 站 UP 主的视频，再导出 Obsidian 吗？
+
+可以。在 UP 主空间跨页选择视频并成组，可复制整组字幕，或导出含目录和时间链接的 Markdown，供 Obsidian 等编辑器打开。
+
+## 相关开源工具（同系列零依赖套件）
+
+三款工具可独立使用。零依赖指项目运行时无第三方界面库，用户脚本需要 Tampermonkey，离线转录需要语音模型。
+
+| 阶段 | 工具 | 用途 | 安装 |
+| --- | --- | --- | --- |
+| 1 · 提取字幕 | [VideoCaptioner-Links](https://github.com/anchoringpoint/VideoCaptioner-Links) | 将 B 站或 YouTube 视频变成可复制、可导出的字幕 | [GitHub 发行 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) |
+| 2 · 组装提示词 | [ai-prompt-atom-combiner](https://github.com/anchoringpoint/ai-prompt-atom-combiner) | 在 AI 网页里组合归纳、语言与输出格式规则 | [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609589) |
+| 3 · 查看额度 | [gemini-quota-monitor](https://github.com/anchoringpoint/gemini-quota-monitor) | 在 Gemini 对话页查看额度和重置倒计时 | [GitHub 发行 ZIP](https://github.com/anchoringpoint/gemini-quota-monitor/releases/latest) |

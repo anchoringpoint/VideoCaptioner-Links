@@ -1,0 +1,58 @@
+{
+  "@context": [
+    "https://w3id.org/codemeta/3.0",
+    {
+      "schema": "https://schema.org/"
+    }
+  ],
+  "@type": "SoftwareSourceCode",
+  "name": "VideoCaptioner-Links",
+  "description": "Chrome / Edge 开源扩展，在 B 站和 YouTube 提取、复制字幕，支持 SenseVoice 本地转录、UP 主视频成组和 AI 总结。",
+  "softwareVersion": "0.8.2",
+  "operatingSystem": "Windows, macOS, Linux",
+  "applicationCategory": "UtilitiesApplication",
+  "softwareRequirements": "Chrome / Edge（Chromium MV3）",
+  "license": "https://spdx.org/licenses/GPL-3.0-only.html",
+  "url": "https://anchoringpoint.github.io/VideoCaptioner-Links/",
+  "downloadUrl": "https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest",
+  "codeRepository": "https://github.com/anchoringpoint/VideoCaptioner-Links",
+  "programmingLanguage": "JavaScript",
+  "keywords": [
+    "bilibili",
+    "youtube",
+    "subtitle",
+    "sensevoice",
+    "wasm",
+    "offline-asr",
+    "chrome-extension",
+    "edge-extension",
+    "ai-summary",
+    "obsidian"
+  ],
+  "schema:featureList": [
+    "音轨可获取时由本地 SenseVoice WASM 识别",
+    "扩展无订阅和计费分钟数，单音轨下载上限 192 MiB，耗时随设备和音轨而变",
+    "UP 主空间跨页选片，按勾选顺序复制整组或导出带时间戳的 Markdown",
+    "界面和调度用原生 Web API，ZIP 约 3.38 MB，约 240 MB 的识别模型按需下载"
+  ],
+  "schema:additionalProperty": [
+    {
+      "@type": "schema:PropertyValue",
+      "name": "发行 ZIP",
+      "value": 3381205,
+      "unitText": "byte"
+    },
+    {
+      "@type": "schema:PropertyValue",
+      "name": "音轨下载上限",
+      "value": 192,
+      "unitText": "MiB"
+    },
+    {
+      "@type": "schema:PropertyValue",
+      "name": "WASM 推理线程",
+      "value": 1,
+      "unitText": "thread"
+    }
+  ]
+}

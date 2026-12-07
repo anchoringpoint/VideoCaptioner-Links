@@ -1,0 +1,15 @@
+# VideoCaptioner-Links
+
+> Chrome / Edge 开源扩展，在 B 站和 YouTube 提取、复制字幕，支持 SenseVoice 本地转录、UP 主视频成组和 AI 总结。
+
+浏览器内的本地 ASR 依赖需按需下载的模型；首次下载约 240 MB。适合无字幕视频、稍后再看、批量整理 UP 主视频与长视频笔记。
+
+版本 0.8.2，GPL-3.0-only，运行环境 Chrome / Edge（Chromium MV3）。发行 ZIP 3,381,205 byte；音轨下载上限 192 MiB；WASM 推理线程 1 thread。
+
+下载发行 ZIP，解压后在 Chrome 或 Edge 的扩展管理页开启开发者模式，加载包含 manifest.json 的目录。
+
+## 安装与资料
+
+- [GitHub 项目与完整使用说明](https://github.com/anchoringpoint/VideoCaptioner-Links): 源码、权限与安装提示
+- [GitHub Releases 安装](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest): 官方发布入口
+- [问题反馈](https://github.com/anchoringpoint/VideoCaptioner-Links/issues): 使用问题和故障反馈

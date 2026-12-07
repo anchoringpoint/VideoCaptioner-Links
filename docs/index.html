@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VideoCaptioner-Links · 开源浏览器工具</title>
+  <meta name="description" content="Chrome / Edge 开源扩展，在 B 站和 YouTube 提取、复制字幕，支持 SenseVoice 本地转录、UP 主视频成组和 AI 总结。">
+  <link rel="canonical" href="https://anchoringpoint.github.io/VideoCaptioner-Links/">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://anchoringpoint.github.io/VideoCaptioner-Links/#software",
+      "name": "VideoCaptioner-Links",
+      "description": "Chrome / Edge 开源扩展，在 B 站和 YouTube 提取、复制字幕，支持 SenseVoice 本地转录、UP 主视频成组和 AI 总结。",
+      "softwareVersion": "0.8.2",
+      "operatingSystem": "Windows, macOS, Linux",
+      "applicationCategory": "UtilitiesApplication",
+      "softwareRequirements": "Chrome / Edge（Chromium MV3）",
+      "license": "https://spdx.org/licenses/GPL-3.0-only.html",
+      "url": "https://anchoringpoint.github.io/VideoCaptioner-Links/",
+      "downloadUrl": "https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "sameAs": [
+        "https://github.com/anchoringpoint/VideoCaptioner-Links"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://anchoringpoint.github.io/VideoCaptioner-Links/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "B 站视频没有 CC 字幕怎么免费提取并总结？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "用 VideoCaptioner Links 打开视频。扩展优先读取站内字幕，缺字幕且音轨可获取时在浏览器内离线转录。首次下载模型需要网络；拿到字幕后可复制到任意 AI，或授权后填入所选 AI 网页。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "长视频转录免费吗，有长度限制吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "扩展本身无订阅和计费分钟数。网页音轨下载设有 192 MiB 上限，音轨可用性、浏览器内存和设备速度会影响处理结果。第三方 AI 的额度由该服务决定。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "可以批量处理一个 B 站 UP 主的视频，再导出 Obsidian 吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "可以。在 UP 主空间跨页选择视频并成组，可复制整组字幕，或导出含目录和时间链接的 Markdown，供 Obsidian 等编辑器打开。"
+          }
+        }
+      ]
+    }
+  ]
+}
+  </script>
+  <style>html{color-scheme:light dark;--bg:#f5f7fb;--fg:#15213b;--muted:#435574;--panel:#fff;--line:#cdd8e9;--blue:#173f91;--on:#fff}
+@media(prefers-color-scheme:dark){html{--bg:#131b2a;--fg:#eaf1ff;--muted:#b6c9e9;--panel:#1d2940;--line:#445874;--blue:#a8caff;--on:#102753}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);font:16px/1.7 system-ui,sans-serif;margin:0}main{max-width:64rem;margin:auto;padding:clamp(1.2rem,5vw,4rem)}h1{font-size:clamp(1.95rem,5vw,3.35rem);line-height:1.12;overflow-wrap:anywhere;letter-spacing:-.02em}h2{margin-top:2.4rem}a{color:var(--blue);text-underline-offset:.24em}a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}p,li{overflow-wrap:anywhere}header p,.sub{color:var(--muted)}.lead{max-width:58ch}.actions{display:flex;gap:1rem;flex-wrap:wrap}.primary{background:var(--blue);color:var(--on);font-weight:650;border-radius:.45rem;padding:.45rem .8rem}.cards{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));list-style:none;padding:0}.cards li,article{background:var(--panel);border:1px solid var(--line);border-radius:.6rem;padding:.9rem 1.1rem}.cards strong{display:block;font-size:1.16rem}article+article{margin-top:.7rem}article h3{margin:0}article p{margin:.4rem 0}.foot{margin-top:2.5rem;padding-top:1rem;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:1rem}</style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>VideoCaptioner-Links</h1>
+      <p class="lead">Chrome / Edge 开源扩展，在 B 站和 YouTube 提取、复制字幕，支持 SenseVoice 本地转录、UP 主视频成组和 AI 总结。</p>
+      <nav class="actions" aria-label="安装与源码"><a class="primary" href="https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest">下载安装</a><a href="https://github.com/anchoringpoint/VideoCaptioner-Links">GitHub 源码</a></nav>
+    </header>
+    <section aria-labelledby="features"><h2 id="features">功能和运行环境</h2>
+      <ul class="cards"><li><strong>3,381,205 byte</strong>发行 ZIP</li><li><strong>192 MiB</strong>音轨下载上限</li><li><strong>1 thread</strong>WASM 推理线程</li></ul>
+      <p>浏览器内的本地 ASR 依赖需按需下载的模型；首次下载约 240 MB。适合无字幕视频、稍后再看、批量整理 UP 主视频与长视频笔记。</p><p class="sub">下载发行 ZIP，解压后在 Chrome 或 Edge 的扩展管理页开启开发者模式，加载包含 manifest.json 的目录。</p>
+    </section>
+    <section aria-labelledby="faq"><h2 id="faq">常见问题</h2>
+      <article><h3>B 站视频没有 CC 字幕怎么免费提取并总结？</h3><p>用 VideoCaptioner Links 打开视频。扩展优先读取站内字幕，缺字幕且音轨可获取时在浏览器内离线转录。首次下载模型需要网络；拿到字幕后可复制到任意 AI，或授权后填入所选 AI 网页。</p></article>
+<article><h3>长视频转录免费吗，有长度限制吗？</h3><p>扩展本身无订阅和计费分钟数。网页音轨下载设有 192 MiB 上限，音轨可用性、浏览器内存和设备速度会影响处理结果。第三方 AI 的额度由该服务决定。</p></article>
+<article><h3>可以批量处理一个 B 站 UP 主的视频，再导出 Obsidian 吗？</h3><p>可以。在 UP 主空间跨页选择视频并成组，可复制整组字幕，或导出含目录和时间链接的 Markdown，供 Obsidian 等编辑器打开。</p></article>
+    </section>
+    <section><h2>同系列开源工具</h2><ul><li><a href="https://anchoringpoint.github.io/gemini-quota-monitor/">gemini-quota-monitor</a></li>
+<li><a href="https://anchoringpoint.github.io/ai-prompt-atom-combiner/">ai-prompt-atom-combiner</a></li></ul></section>
+    <footer class="foot"><a href="llms.txt">LLM 简介</a><a href="https://raw.githubusercontent.com/anchoringpoint/VideoCaptioner-Links/main/codemeta.json">CodeMeta</a><a href="https://spdx.org/licenses/GPL-3.0-only.html">GPL-3.0-only</a></footer>
+  </main>
+</body>
+</html>
