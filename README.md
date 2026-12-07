@@ -4,17 +4,9 @@
 
 把 B 站视频加入「稍后再看」，扩展会在后台提前准备字幕。打开视频后，从播放页或工具栏弹窗直达你选的 AI，也可以一次复制标题、可获取的简介和字幕全文。转录由浏览器本机的 SenseVoice-Small 完成，首次使用时按需下载模型。
 
-[观看 38 秒新版演示](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.7.4/promo-video.mp4)
+## 下载 Chrome / Edge 扩展
 
-## 选择适合你的版本
-
-浏览器扩展、Windows 桌面版和 CLI 可以分别安装、独立使用。选哪个取决于你在哪里处理视频，以及想得到什么结果。
-
-| 版本 | 主要用途 | 安装入口 |
-| --- | --- | --- |
-| **Chrome / Edge 扩展** | **在浏览器里看视频、复制字幕或用 AI 总结。** 支持 B 站和 YouTube 播放页一键操作、B 站「稍后再看」后台备字幕，也可在浏览器工作台转录本地文件。 | [下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [扩展安装指南](browser-extension/README.md) |
-| **Windows 桌面版** | **在 Windows 图形界面批量处理链接、播放列表和分 P。** 可将完整视频下载到本机，也可提取字幕、优化翻译字幕并合成到视频。 | [下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) |
-| **CLI** | **在终端或脚本中处理音视频和字幕文件。** 适合自动化转录、字幕优化与翻译、视频字幕合成和配音。 | [本仓库 CLI 安装与命令](docs/cli.md) · [上游 PyPI 包](https://pypi.org/project/videocaptioner/) |
+**[下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest)** · [扩展安装指南](browser-extension/README.md) · [观看 38 秒演示](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.7.4/promo-video.mp4)
 
 [问题反馈](https://github.com/anchoringpoint/VideoCaptioner-Links/issues)
 
@@ -44,11 +36,16 @@ YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会
 
 更新时，用新版 ZIP 覆盖原扩展目录并重新加载原条目，可保留字幕缓存和设置。Windows 用户也可以使用 ZIP 更新工具或 PowerShell 脚本。[扩展更新方式](browser-extension/README.md#更新并保留字幕缓存)
 
+## 可选工具
+
+Windows 桌面版和 CLI 都可以独立使用。
+
+- **Windows 桌面版**适合在图形界面批量处理链接、播放列表和分 P，下载完整视频，或提取字幕、优化翻译并合成到视频。[下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) · [使用指南](docs/guide/desktop.md)
+- **CLI** 适合在终端或脚本中自动化转录、翻译、合成字幕和配音。[CLI 安装与命令](docs/cli.md) · [上游 PyPI 包](https://pypi.org/project/videocaptioner/)
+
 ## 源码与文档
 
 扩展源码位于 [browser-extension/](browser-extension/)。运行 `python scripts/build_browser_extension.py` 可构建扩展包，用户可在扩展选项按需安装模型。[项目文档索引](docs/README.md)
-
-[桌面版使用指南](docs/guide/desktop.md)
 
 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)，采用 [GPL-3.0](LICENSE) 许可证。[第三方组件及来源说明](docs/third-party-notices.txt)
 
