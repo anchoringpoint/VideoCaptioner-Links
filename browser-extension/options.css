@@ -98,7 +98,7 @@ button:disabled, select:disabled, .switch:disabled { opacity: .55; }
 }
 
 .app-heading { display: flex; align-items: center; gap: 14px; }
-.app-icon { display: block; flex: none; border-radius: 12px; object-fit: contain; }
+.app-icon { display: block; flex: none; object-fit: contain; }
 .app-badges, .link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .app-badges { margin-top: 6px; gap: 6px; }
 .app-card > .link-row { margin-top: 12px; }
