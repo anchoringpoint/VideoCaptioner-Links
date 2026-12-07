@@ -13,6 +13,8 @@
   let lastWatchLaterOpenSync = -Infinity;
   let starting;
   let closing;
+  let creatingJobPage;
+  let clipboardOperations = 0;
   let queueOperations = Promise.resolve();
   let syncOperations = Promise.resolve();
   let modelOperations = Promise.resolve();
@@ -26,6 +28,19 @@
   }
 
   const jobPage = (type, data = {}) => chrome.runtime.sendMessage({target: "vcl-offscreen", type, ...data});
+
+  function ensureJobPage() {
+    creatingJobPage ??= (async () => {
+      await closing;
+      if (!await hasJobPage()) {
+        await chrome.offscreen.createDocument({
+          url: "offscreen.html", reasons: ["BLOBS", "CLIPBOARD"],
+          justification: "在本机解码转录音轨，并在视频页失去焦点时将字幕复制到剪贴板。",
+        });
+      }
+    })().finally(() => { creatingJobPage = undefined; });
+    return creatingJobPage;
+  }
 
   async function jobStatus(type = "status") {
     await closing;
@@ -67,7 +82,7 @@
   }
 
   function closeIdle() {
-    if (starting || closing) return closing;
+    if (starting || creatingJobPage || clipboardOperations || closing) return closing;
     closing = (async () => {
       if (await hasJobPage()) {
         if (await jobPage("status") || await jobPage("paused")) return;
@@ -125,7 +140,7 @@
       ? transcriptionLanguage : "auto";
   }
 
-  async function start(tabId, video, queued, checkedPart, requestedLanguage) {
+  async function start(tabId, video, queued, checkedPart, requestedLanguage, modelSource) {
     if (starting) return {busy: true};
     const task = {id: queued?.id ?? crypto.randomUUID(), tabId, url: video.url, canceled: false};
     starting = task;
@@ -156,17 +171,16 @@
       if (task.canceled) return {canceled: true};
       const media = part ? await bilibiliAudio(part, lowUsage) : await youtubeAudio(tabId, video);
       if (task.canceled) return {canceled: true};
-      if (!await hasJobPage()) {
-        await chrome.offscreen.createDocument({
-          url: "offscreen.html", reasons: ["BLOBS"],
-          justification: "在浏览器内处理已下载的音频并本地转录。",
-        });
+      await ensureJobPage();
+      if (!queued && !modelSource) {
+        const model = await jobPage("model-status");
+        if (model?.state === "missing" || model?.state === "damaged") return {modelNeeded: true};
       }
       if (video.site === "bilibili") await audioReferer(media.urls);
       if (task.canceled) return {canceled: true};
       const response = await jobPage("start", {
         id: task.id, tabId, url: video.url, media, language, source, cacheKeys, queued: Boolean(queued),
-        lowUsage, draftKey, legacyDraftKey,
+        lowUsage, draftKey, legacyDraftKey, modelSource,
       });
       if (response !== true) throw new Error("无法启动本地转录，请稍后重试。");
       return {ok: true};
@@ -281,7 +295,7 @@
   async function runPriority(requests, paused) {
     while (requests.length) {
       const request = requests[0];
-      const {tabId, part, language} = request;
+      const {tabId, part, language, modelSource} = request;
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       const video = vclVideoPage(tab?.url);
       let running = false;
@@ -293,8 +307,9 @@
           running = await jobPage("resume", {id: paused.id});
           if (running) await showState(tabId, video.url, {phase: "queued", running: true});
         } else {
-          const result = await start(tabId, video, undefined, part, language);
+          const result = await start(tabId, video, undefined, part, language, modelSource);
           if (result.busy) return true;
+          if (result.modelNeeded) await showState(tabId, video.url, {phase: "model-needed", language});
           if (result.error) await showState(tabId, video.url, {phase: "error", message: result.error});
           running = result.ok;
         }
@@ -384,7 +399,7 @@
       || (watchLaterAuto !== false && watchLaterSync?.ok)) ? task.status : undefined};
   }
 
-  async function lookupSubtitle(tabId, video, signal, language) {
+  async function lookupSubtitle(tabId, video, signal, language, modelSource) {
     let status = await subtitleStatus(video);
     signal.throwIfAborted();
     if (status.saved && (!language || status.saved.source === "site")) return status;
@@ -410,7 +425,7 @@
       signal.throwIfAborted();
       if (!language && active?.queued && isSameVideo(active, {video, part})) return {queued: "running"};
       const requests = (await readPriorities()).filter(request => request.tabId !== tabId);
-      requests.push({tabId, video, part, language});
+      requests.push({tabId, video, part, language, modelSource});
       await ensureQueueAlarm();
       signal.throwIfAborted();
       await savePriorities(requests);
@@ -424,7 +439,7 @@
     return result;
   }
 
-  async function requestSubtitle(tabId, video, language) {
+  async function requestSubtitle(tabId, video, language, modelSource) {
     subtitleLookups.get(tabId)?.controller.abort();
     const controller = new AbortController();
     const lookup = {url: video.url, controller};
@@ -438,7 +453,7 @@
       }, {once: true});
     });
     try {
-      return await Promise.race([lookupSubtitle(tabId, video, controller.signal, language), interrupted]);
+      return await Promise.race([lookupSubtitle(tabId, video, controller.signal, language, modelSource), interrupted]);
     } catch (error) {
       if (error.name === "TimeoutError") return {error: "读取字幕超时，请重试。"};
       if (controller.signal.aborted) return {canceled: true};
@@ -687,11 +702,33 @@
       return {canceled: true, message: "播放页正在切换，请在当前视频重新点击。"};
     }
     if (message.type === "vcl-subtitle-status") return subtitleStatus(video);
+    if (message.type === "vcl-copy-ai-fallback") {
+      if (typeof message.text !== "string" || !message.text.trim()) return false;
+      clipboardOperations += 1;
+      try {
+        await ensureJobPage();
+        if (vclVideoPage((await chrome.tabs.get(tabId)).url)?.url !== video.url) return false;
+        return await jobPage("copy-subtitles", {text: message.text});
+      } finally {
+        clipboardOperations -= 1;
+        void closeIdle();
+      }
+    }
+    if (message.type === "vcl-launch-ai") {
+      if (!vclAiPlatforms.has(message.platform) || typeof message.text !== "string" || !message.text.trim()) {
+        throw new Error("AI 总结请求无效。");
+      }
+      const {aiAutoSend} = await chrome.storage.local.get("aiAutoSend").catch(() => ({}));
+      return {ai: await vclAiLaunch({
+        platform: vclAiPlatform(message.platform), text: message.text, autoSend: aiAutoSend === true,
+      })};
+    }
     if (message.type === "vcl-transcribe") {
       if (message.language !== undefined && !supportedLanguages.includes(message.language)) {
         return {error: "请选择自动识别、中文、日语或英语。"};
       }
-      return requestSubtitle(tabId, video, message.language);
+      const modelSource = ["mirror", "huggingface"].includes(message.modelSource) ? message.modelSource : undefined;
+      return requestSubtitle(tabId, video, message.language, modelSource);
     }
     return cancel(tabId, video.url);
   }
@@ -755,7 +792,15 @@
       return true;
     }
     if (sender.frameId !== 0 || sender.id !== chrome.runtime.id || sender.tab?.id === undefined) return false;
-    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status"].includes(message?.type)) {
+    if (message?.type === "vcl-ai-permission") {
+      const video = vclVideoPage(sender.tab.url);
+      if (!video || video.url !== message.url || !vclAiPlatforms.has(message.platform)) return false;
+      chrome.permissions.request(vclAiPermissions(vclAiPlatform(message.platform)))
+        .then(reply, () => reply(false));
+      return true;
+    }
+    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status",
+      "vcl-launch-ai", "vcl-copy-ai-fallback"].includes(message?.type)) {
       return false;
     }
     handleVideoMessage(message, sender.tab.id).then(reply, error => reply({

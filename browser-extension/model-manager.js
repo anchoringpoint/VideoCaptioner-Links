@@ -176,7 +176,7 @@ export function downloadModel(source, signal, onProgress = () => {}) {
     downloadFrom(await modelStorage(), source, signal, onProgress));
 }
 
-export function ensureModel(signal, onProgress, beforeDownload) {
+export function ensureModel(signal, onProgress, beforeDownload, preferredSource) {
   return navigator.locks.request(LOCK, {signal}, async () => {
     const storage = await modelStorage();
     try {
@@ -187,7 +187,9 @@ export function ensureModel(signal, onProgress, beforeDownload) {
     }
     await beforeDownload();
     let failure;
-    for (const source of Object.keys(MODEL_SOURCES)) {
+    const sources = Object.keys(MODEL_SOURCES);
+    if (sources.includes(preferredSource)) sources.unshift(...sources.splice(sources.indexOf(preferredSource), 1));
+    for (const source of sources) {
       signal.throwIfAborted();
       onProgress(0, MODEL_BYTES);
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(12 * 60_000)]);

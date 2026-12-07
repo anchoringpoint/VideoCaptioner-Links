@@ -57,12 +57,12 @@ function readSavedSubtitle(url, language) {
 }
 
 function saveSubtitle(urls, source, result, draftKey) {
-  const {title, description, transcript, degradedSegments, transcriptionLanguage} = result;
+  const {title, description, transcript, degradedSegments, transcriptionLanguage, elapsedMs} = result;
   const savedAt = Date.now();
   return subtitleTransaction(draftKey ? ["subtitles", "drafts"] : ["subtitles"], "readwrite", transaction => {
     const store = transaction.objectStore("subtitles");
     for (const url of urls) {
-      store.put({title, description, transcript, degradedSegments, transcriptionLanguage, source, savedAt, urls},
+      store.put({title, description, transcript, degradedSegments, transcriptionLanguage, elapsedMs, source, savedAt, urls},
         `${source}:${url}`);
     }
     if (draftKey) transaction.objectStore("drafts").delete(draftKey);

@@ -1,5 +1,5 @@
 import {hasSpeechInput, mergeSegments, planSegments, SAMPLE_RATE} from "./audio-segments.js";
-import {ensureModel, MODEL_VERSION} from "./model-manager.js";
+import {ensureModel, modelStatus, MODEL_VERSION} from "./model-manager.js";
 import {idleRelease} from "./idle-release.js";
 
 const INFERENCE_STEP_TIMEOUT_MS = 120_000;
@@ -53,7 +53,7 @@ async function prepareModel(job) {
         throw new Error("语音模型下载暂时失败，后台稍后会重试。");
       }
       started = true;
-    });
+    }, job.modelSource);
     if (installed) {
       await modelEvent("ready").catch(() => {});
     }
@@ -320,7 +320,9 @@ async function run(job) {
       console.warn("VideoCaptioner audio decode:", error);
       throw new Error("下载完成，浏览器无法解码这条音轨。");
     }
+    const inferenceStarted = performance.now();
     result = await recognize(job, samples, draft);
+    result.elapsedMs = Math.round(performance.now() - inferenceStarted);
   } catch (error) {
     if (signal.aborted) return;
     result = {phase: "error", message: error.message ?? "后台转录失败，请重试。"};
@@ -330,7 +332,22 @@ async function run(job) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.target !== "vcl-offscreen" || sender.url !== chrome.runtime.getURL("bilibili.js")) return false;
-  if (message.type === "defer-close") {
+  if (message.type === "copy-subtitles") {
+    const input = document.createElement("textarea");
+    input.value = message.text;
+    document.body.append(input);
+    try {
+      input.select();
+      reply(document.execCommand("copy"));
+    } catch {
+      reply(false);
+    } finally {
+      input.remove();
+    }
+  } else if (message.type === "model-status") {
+    modelStatus().then(reply);
+    return true;
+  } else if (message.type === "defer-close") {
     scheduleIdle();
     reply(Boolean(worker) || modelPreparations > 0);
   } else if (message.type === "status" || message.type === "paused") {
@@ -341,8 +358,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     } else reply(null);
   } else if (message.type === "start" && !active) {
     idle.cancel();
-    const {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage} = message;
-    active = {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage,
+    const {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage, modelSource} = message;
+    active = {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage, modelSource,
       controller: new AbortController()};
     void run(active);
     reply(true);

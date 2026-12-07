@@ -7,6 +7,10 @@
   const copy = document.createElement("button");
   copy.type = "button";
   copy.textContent = LABEL;
+  copy.className = "vcl-link";
+  const summarize = document.createElement("button");
+  summarize.type = "button";
+  summarize.textContent = "直接用 AI 总结";
   const copyLink = document.createElement("button");
   copyLink.type = "button";
   copyLink.textContent = "复制原视频链接";
@@ -38,7 +42,22 @@
   progress.hidden = true;
   const metrics = document.createElement("span");
   metrics.className = "vcl-metrics";
-  root.append(copy, copyLink, retry, cancel, progress, status, metrics);
+  const modelCard = document.createElement("section");
+  modelCard.className = "vcl-model-card";
+  modelCard.hidden = true;
+  const modelHeading = document.createElement("strong");
+  modelHeading.textContent = "首次转录需下载语音模型";
+  const modelHint = document.createElement("p");
+  modelHint.textContent = "约 240 MB，纯本地运行。下载校验后自动转录当前视频。";
+  const modelSource = document.createElement("select");
+  modelSource.setAttribute("aria-label", "模型下载源");
+  modelSource.add(new Option("HF-Mirror", "mirror"));
+  modelSource.add(new Option("Hugging Face", "huggingface"));
+  const modelStart = document.createElement("button");
+  modelStart.type = "button";
+  modelStart.textContent = "立即后台下载";
+  modelCard.append(modelHeading, modelHint, modelSource, modelStart);
+  root.append(summarize, copy, copyLink, retry, cancel, modelCard, progress, status, metrics);
 
   let displayedKey = "";
   let watchLaterSelection;
@@ -46,9 +65,15 @@
   let offerTranscription = false;
   let jobPhase;
   let recordedSubtitle;
+  let pendingAction;
+  let modelLanguage;
+  let aiPlatform = "deepseek";
   let scheduled = false;
   let playerAnchor;
   const playerResize = new ResizeObserver(scheduleRefresh);
+  void chrome.storage.local.get("aiSummaryPlatform").then(settings => {
+    if (vclAiPlatforms.has(settings.aiSummaryPlatform)) aiPlatform = settings.aiSummaryPlatform;
+  }).catch(() => {});
 
   function currentVideo() {
     const video = vclVideoPage(location.href);
@@ -96,11 +121,22 @@
       source: result.source,
       language: result.transcriptionLanguage ?? result.source,
       warning: subtitleWarning(result),
+      stats: subtitleStats(result),
       text: formatVideo({
         title: result.title ?? fallback.title, description: result.description ?? fallback.description,
         transcript: result.transcript,
       }),
     };
+  }
+
+  function subtitleStats(result) {
+    const count = result.transcript?.replace(/\s/g, "").length;
+    const length = count ? `${new Intl.NumberFormat("zh-CN", {notation: "compact", maximumFractionDigits: 1}).format(count)} 字` : "";
+    if (result.source === "site") return ["已读取站内字幕", length].filter(Boolean).join(" · ");
+    if (Number.isFinite(result.elapsedMs)) {
+      return `本地离线识别完成 · 耗时 ${(result.elapsedMs / 1000).toFixed(1)}s`;
+    }
+    return ["本地字幕已就绪", length].filter(Boolean).join(" · ");
   }
 
   function updateRetry() {
@@ -114,8 +150,36 @@
     try {
       if (!await copySubtitleText(record.text, video.key) || currentVideo()?.key !== video.key) return;
       status.textContent = record.warning ? `已复制部分字幕。 ${record.warning}` : "已复制，可粘贴到 AI Chat。";
+      metrics.textContent = record.stats;
     } catch {
       if (currentVideo()?.key === video.key) status.textContent = "请让视频标签页保持在前台，然后重试。";
+    }
+  }
+
+  async function completeAction(video) {
+    const action = pendingAction;
+    const record = recordedSubtitle;
+    if (!video || action?.key !== video.key || record?.key !== video.key) return;
+    pendingAction = undefined;
+    if (!action.platform) return copyRecorded(video);
+    try {
+      await action.permission;
+      const text = await subtitlePayload(vclAiSummaryText(record.text));
+      const copied = await vclCopyForAi(text, value => writeSubtitlePayload(value, video.key), async value => {
+        if (currentVideo()?.key !== video.key) return;
+        status.textContent = `已复制到剪贴板，正在打开 ${vclAiPlatform(action.platform).label}…`;
+        const result = await sendBackground({
+          type: "vcl-launch-ai", url: video.url, platform: action.platform, text: value,
+        });
+        if (currentVideo()?.key !== video.key) return;
+        status.textContent = result?.ai === "filled" ? "已填入 AI 对话框，可检查后发送。"
+          : result?.ai === "send-clicked" ? "已尝试发送，请在 AI 网页查看。"
+          : result?.error ? "AI 网页未能打开。字幕已复制，可以手动粘贴。"
+          : "字幕已复制到剪贴板，按 Ctrl+V 粘贴即可。";
+      });
+      if (copied && currentVideo()?.key === video.key) metrics.textContent = record.stats;
+    } catch {
+      if (currentVideo()?.key === video.key) status.textContent = "无法打开 AI 网页或写入剪贴板，请在当前播放页重试。";
     }
   }
 
@@ -130,7 +194,10 @@
     if (result && !result.error) {
       if (result.saved) {
         if (jobPhase === "queued") showJob({phase: "ready", ...result.saved});
-        else rememberSubtitle(result.saved, video);
+        else {
+          rememberSubtitle(result.saved, video);
+          metrics.textContent = recordedSubtitle.stats;
+        }
       } else if (invalidate && recordedSubtitle) {
         recordedSubtitle = undefined;
         status.textContent = "";
@@ -152,11 +219,16 @@
       activeRequest = undefined;
       offerTranscription = false;
       copy.disabled = Boolean(watchLaterSelection);
+      summarize.disabled = copy.disabled;
       copy.textContent = LABEL;
       copyLink.hidden = !page?.watchLater;
       cancel.hidden = true;
       jobPhase = undefined;
       recordedSubtitle = undefined;
+      pendingAction = undefined;
+      modelCard.hidden = true;
+      root.insertBefore(progress, status);
+      modelLanguage = undefined;
       updateRetry();
       status.textContent = watchLaterSelection ? "正在切换视频，地址更新后可复制字幕。" : "";
       metrics.textContent = "";
@@ -289,7 +361,7 @@
     return sections.join("\n\n");
   }
 
-  async function copySubtitleText(text, videoKey) {
+  async function subtitlePayload(text) {
     let language = vclDefaultAiAnswerLanguage;
     try {
       const {aiAnswerLanguage} = await chrome.storage.local.get("aiAnswerLanguage");
@@ -297,9 +369,36 @@
     } catch {
       // Keep cached subtitles copyable if extension storage is temporarily unavailable.
     }
+    return `${text}\n\n用${vclAiAnswerLanguages.get(language).promptName}回答`;
+  }
+
+  async function writeSubtitlePayload(payload, videoKey) {
     if (currentVideo()?.key !== videoKey) return false;
-    await navigator.clipboard.writeText(`${text}\n\n用${vclAiAnswerLanguages.get(language).promptName}回答`);
+    try {
+      await navigator.clipboard.writeText(payload);
+    } catch (error) {
+      const previous = document.activeElement;
+      const staging = document.createElement("textarea");
+      staging.style.cssText = "position:fixed;top:0;left:-10000px";
+      staging.value = payload;
+      document.body.append(staging);
+      let copied = false;
+      try {
+        staging.select();
+        copied = document.execCommand("copy");
+      } finally {
+        staging.remove();
+        previous?.focus?.();
+      }
+      const video = currentVideo();
+      if (video?.key !== videoKey) return false;
+      if (!copied && await sendBackground({type: "vcl-copy-ai-fallback", url: video.url, text: payload}) !== true) throw error;
+    }
     return true;
+  }
+
+  async function copySubtitleText(text, videoKey) {
+    return writeSubtitlePayload(await subtitlePayload(text), videoKey);
   }
 
   function currentMetadata() {
@@ -346,9 +445,25 @@
     jobPhase = message.phase;
     if (jobPhase === "ready") rememberSubtitle(message, currentVideo());
     const foreground = ["resolving", "downloading", "processing"].includes(jobPhase);
-    copy.disabled = foreground || ["checking", "priority", "queued"].includes(jobPhase);
+    copy.disabled = foreground || ["checking", "priority", "queued", "model-needed"].includes(jobPhase);
+    summarize.disabled = copy.disabled;
+    const modelDownloading = jobPhase === "downloading" && message.step === "model";
+    const modelNeeded = jobPhase === "model-needed";
+    modelCard.hidden = !modelNeeded && !modelDownloading;
+    if (modelNeeded) modelLanguage = message.language;
+    modelSource.hidden = modelStart.hidden = !modelNeeded;
+    if (modelDownloading && progress.parentNode !== modelCard) modelCard.append(progress);
+    if (!modelDownloading && progress.parentNode !== root) root.insertBefore(progress, status);
+    if (modelDownloading) {
+      modelHeading.textContent = "正在后台下载语音模型";
+      const percent = message.total ? Math.floor(message.received * 100 / message.total) : 0;
+      modelHint.textContent = `${percent}% · 下载并校验后自动转录当前视频。`;
+    } else if (modelNeeded) {
+      modelHeading.textContent = "首次转录需下载语音模型";
+      modelHint.textContent = "约 240 MB，纯本地运行。下载校验后自动转录当前视频。";
+    }
     copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
-    cancel.hidden = !foreground && !["checking", "priority"].includes(jobPhase);
+    cancel.hidden = !foreground && !["checking", "priority", "model-needed"].includes(jobPhase);
     copyLink.hidden = !currentVideo()?.watchLater && !offerTranscription && !["error", "canceled"].includes(jobPhase);
     const warning = subtitleWarning(message);
     updateRetry();
@@ -370,6 +485,12 @@
     const nextStatus = step && foreground ? `优先转录 · ${step}` : step || text;
     if (status.textContent !== nextStatus) status.textContent = nextStatus;
     updateProgress(message);
+    if (jobPhase === "ready" && recordedSubtitle) {
+      metrics.textContent = recordedSubtitle.stats;
+      void completeAction(currentVideo());
+    } else if (jobPhase === "error" || jobPhase === "canceled") {
+      pendingAction = undefined;
+    }
   }
 
   chrome.runtime.onMessage.addListener((message, sender) => {
@@ -383,6 +504,10 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.aiSummaryPlatform) {
+      const value = changes.aiSummaryPlatform.newValue;
+      aiPlatform = vclAiPlatforms.has(value) ? value : "deepseek";
+    }
     const video = currentVideo();
     const syncChanged = changes.watchLaterSync
       && changes.watchLaterSync.oldValue?.ok !== changes.watchLaterSync.newValue?.ok;
@@ -392,7 +517,7 @@
     }
   });
 
-  async function startTranscription(video, copySaved = false, language) {
+  async function startTranscription(video, language, selectedSource) {
     const request = new AbortController();
     activeRequest = request;
     offerTranscription = true;
@@ -401,7 +526,7 @@
     let timer;
     try {
       result = await Promise.race([
-        sendBackground({type: "vcl-transcribe", url: video.url, language}),
+        sendBackground({type: "vcl-transcribe", url: video.url, language, modelSource: selectedSource}),
         new Promise(resolve => {
           timer = setTimeout(() => resolve({error: "读取字幕超时，可重试。"}), BACKGROUND_REPLY_TIMEOUT_MS);
         }),
@@ -418,7 +543,6 @@
     if (currentVideo()?.key !== video.key || result?.ok) return;
     if (result?.saved) {
       showJob({phase: "ready", ...result.saved});
-      if (copySaved) await copyRecorded(video);
     } else if (result?.queued) {
       showJob({phase: "queued", running: result.queued === "running"});
       void loadLocalSubtitle(video);
@@ -437,7 +561,13 @@
   retryStart.addEventListener("click", event => {
     const video = currentVideo();
     if (!event.isTrusted || !video || retry.hidden || recordedSubtitle?.key !== video.key) return;
-    void startTranscription(video, false, retryLanguage.value);
+    void startTranscription(video, retryLanguage.value);
+  });
+
+  modelStart.addEventListener("click", event => {
+    const video = currentVideo();
+    if (!event.isTrusted || !video || modelCard.hidden) return;
+    void startTranscription(video, modelLanguage, modelSource.value);
   });
 
   cancel.addEventListener("click", () => {
@@ -449,17 +579,21 @@
     void sendBackground({type: "vcl-cancel-transcription", url}).catch(() => {});
   });
 
-  copy.addEventListener("click", async () => {
+  async function useSubtitles(event, useAi = false) {
+    if (!event.isTrusted) return;
     // pushState can change the address before the next scheduled refresh.
     if ((currentVideo()?.key ?? (watchLaterSelection ? null : "")) !== displayedKey) refresh();
     const video = currentVideo();
     if (!video || copy.disabled) return;
+    const platform = useAi ? aiPlatform : undefined;
+    pendingAction = {key: video.key, platform, permission: useAi
+      ? sendBackground({type: "vcl-ai-permission", url: video.url, platform}).catch(() => false) : undefined};
     if (recordedSubtitle?.key === video.key) {
-      await copyRecorded(video);
+      await completeAction(video);
       return;
     }
     if (video.site === "bilibili") {
-      await startTranscription(video, true);
+      await startTranscription(video);
       return;
     }
     if (offerTranscription) {
@@ -469,6 +603,7 @@
     const request = new AbortController();
     activeRequest = request;
     copy.disabled = true;
+    summarize.disabled = true;
     copy.textContent = "正在读取字幕…";
     copyLink.hidden = !video.watchLater;
     status.textContent = "";
@@ -476,8 +611,7 @@
       const result = await readYouTube(video, request.signal);
       if (request.signal.aborted || currentVideo()?.key !== video.key) return;
       if (!result?.transcript) throw new Error("未读取到可复制的字幕。");
-      if (!await copySubtitleText(formatVideo(result), video.key)) return;
-      status.textContent = "已复制，可粘贴到 AI Chat。";
+      showJob({phase: "ready", source: "site", ...result});
     } catch (error) {
       if (request.signal.aborted || currentVideo()?.key !== video.key) return;
       if (error.name === "NotAllowedError") {
@@ -492,10 +626,13 @@
       if (activeRequest === request) {
         activeRequest = undefined;
         copy.disabled = false;
+        summarize.disabled = false;
         copy.textContent = LABEL;
       }
     }
-  });
+  }
+  copy.addEventListener("click", useSubtitles);
+  summarize.addEventListener("click", event => void useSubtitles(event, true));
 
   copyLink.addEventListener("click", async () => {
     const video = currentVideo() ?? watchLaterSelection?.target;

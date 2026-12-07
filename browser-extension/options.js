@@ -1,5 +1,7 @@
 const language = document.getElementById("language");
 const aiAnswerLanguage = document.getElementById("ai-answer-language");
+const aiPlatform = document.getElementById("ai-platform");
+const aiAutoSend = document.getElementById("ai-auto-send");
 const automatic = document.getElementById("automatic");
 const automaticStatus = document.getElementById("automatic-status");
 const backgroundMode = document.getElementById("background-mode");
@@ -78,6 +80,30 @@ async function showInstallSource() {
 
 showMetadata();
 void showInstallSource();
+
+for (const [id, platform] of vclAiPlatforms) aiPlatform.add(new Option(platform.label, id));
+const aiSettings = await chrome.storage.local.get(["aiSummaryPlatform", "aiAutoSend"]).catch(() => ({}));
+aiPlatform.value = vclAiPlatforms.has(aiSettings.aiSummaryPlatform) ? aiSettings.aiSummaryPlatform : "deepseek";
+aiAutoSend.checked = aiSettings.aiAutoSend === true;
+for (const [control, key, property] of [
+  [aiPlatform, "aiSummaryPlatform", "value"], [aiAutoSend, "aiAutoSend", "checked"],
+]) {
+  control.disabled = false;
+  let saved = control[property];
+  control.addEventListener("change", async () => {
+    control.disabled = true;
+    try {
+      await chrome.storage.local.set({[key]: control[property]});
+      saved = control[property];
+      feedback(status, "AI 总结设置已保存。");
+    } catch {
+      control[property] = saved;
+      feedback(status, "设置保存失败，请重试。", "error");
+    } finally {
+      control.disabled = false;
+    }
+  });
+}
 
 for (const [code, {label}] of vclAiAnswerLanguages) {
   const option = new Option(code === vclDefaultAiAnswerLanguage ? `${label}（默认）` : label, code);

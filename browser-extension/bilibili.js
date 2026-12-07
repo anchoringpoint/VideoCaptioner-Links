@@ -1,5 +1,6 @@
 const API = "https://api.bilibili.com";
-importScripts("video-page.js", "subtitle-cache.js", "local-update.js", "model-queue.js", "transcription.js");
+importScripts("video-page.js", "subtitle-cache.js", "local-update.js", "model-queue.js",
+  "ai-platforms.js", "ai-launch.js", "transcription.js");
 
 const localUpdateAlarm = "vcl-local-update";
 

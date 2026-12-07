@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="watch-later.css">
     <script src="local-update.js" defer></script>
     <script src="ai-answer-language.js" defer></script>
+    <script src="ai-platforms.js" defer></script>
     <script src="options.js" type="module"></script>
     <script src="model-options.js" type="module"></script>
     <script src="watch-later.js" defer></script>
@@ -55,6 +56,17 @@
           <select id="ai-answer-language" disabled></select>
         </div>
         <div class="field">
+          <label for="ai-platform">默认 AI 总结平台</label>
+          <select id="ai-platform" disabled></select>
+        </div>
+        <div class="field">
+          <div>
+            <label for="ai-auto-send">打开 AI 页面后自动发送提示词</label>
+            <p class="hint" id="ai-auto-send-hint">首次跳转需授权对应网页访问权限。开启后，完整字幕会直接发送给所选平台。</p>
+          </div>
+          <input id="ai-auto-send" type="checkbox" aria-describedby="ai-auto-send-hint" disabled>
+        </div>
+        <div class="field">
           <div>
             <label for="language">本地转录语言</label>
             <p id="language-hint" class="hint">仅在无站内字幕、触发本地转录时生效。</p>
@@ -71,7 +83,7 @@
 
       <section id="local-model" class="card" aria-labelledby="model-heading">
         <h2 id="model-heading">本地语音模型 · SenseVoice-Small</h2>
-        <p class="hint">首次需要本地转录时会自动下载约 240 MB 的语音模型。有站内字幕的视频可直接复制。</p>
+        <p class="hint">首次在播放页转录时可选择下载源。B 站「稍后再看」可在后台按需下载约 240 MB 的模型。</p>
         <div class="field">
           <label for="model-source">模型下载源</label>
           <select id="model-source">

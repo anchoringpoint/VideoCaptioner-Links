@@ -102,3 +102,34 @@
   padding: 4px 6px;
   overflow-wrap: anywhere;
 }
+
+#vcl-copy-control .vcl-model-card {
+  width: min(284px, calc(100vw - 32px));
+  padding: 13px;
+  border: 1px solid #b4cdbc;
+  border-radius: 13px;
+  background: #f9fcfa;
+  color: #173b2b;
+  box-shadow: 0 7px 24px #153b2826;
+  text-align: left;
+}
+
+#vcl-copy-control.vcl-side .vcl-model-card {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 8px);
+}
+
+#vcl-copy-control .vcl-model-card p { margin: 5px 0 10px; }
+#vcl-copy-control .vcl-model-card select {
+  max-width: 100%;
+  margin: 0 6px 5px 0;
+  color: inherit;
+  background: #eef5f0;
+  border: 1px solid #b4cdbc;
+  border-radius: 7px;
+  padding: 4px;
+  font: inherit;
+}
+
+#vcl-copy-control .vcl-model-card progress { width: 100%; }
