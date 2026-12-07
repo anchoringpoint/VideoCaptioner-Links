@@ -4,7 +4,15 @@
 
 把 B 站视频加入「稍后再看」，扩展会在后台提前准备字幕。打开视频后，一次复制标题、可获取的简介和字幕全文，直接粘贴到 AI Chat。免费开源，首次安装 SenseVoice 模型后即可在浏览器里本地转录。
 
-**[下载 Chrome / Edge 扩展](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest)** · [安装与更新指南](browser-extension/README.md) · [问题反馈](https://github.com/anchoringpoint/VideoCaptioner-Links/issues)
+## 下载与使用
+
+| 版本 | 适合场景 | 入口 |
+| --- | --- | --- |
+| Chrome / Edge 扩展 | 播放页一键复制字幕，后台为 B 站「稍后再看」备字幕 | [下载扩展 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) · [安装与更新指南](browser-extension/README.md) |
+| Windows 桌面版 | 批量处理链接、播放列表和视频下载 | [下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.2/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.2) |
+| CLI | 用命令行转录、翻译、合成字幕或配音 | `pip install videocaptioner` · [CLI 使用文档](docs/cli.md) |
+
+[问题反馈](https://github.com/anchoringpoint/VideoCaptioner-Links/issues)
 
 ## 从「稍后再看」到 AI Chat
 
@@ -24,7 +32,7 @@ YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会
 
 扩展源码位于 [browser-extension/](browser-extension/)。运行 `python scripts/build_browser_extension.py` 可构建扩展包，用户可在扩展选项按需安装模型。[项目文档索引](docs/README.md)
 
-需要批量粘贴链接、处理播放列表或下载视频时，可使用 [Windows 桌面版与 CLI](docs/guide/desktop.md)。
+[桌面版使用指南](docs/guide/desktop.md)
 
 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)，采用 [GPL-3.0](LICENSE) 许可证。[第三方组件及来源说明](docs/third-party-notices.txt)
 
