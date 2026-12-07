@@ -162,7 +162,7 @@ el("copy-ai").onclick = async () => {
   try {
     const {aiAnswerLanguage} = await chrome.storage.local.get("aiAnswerLanguage");
     const language = vclAiAnswerLanguages.get(vclAiAnswerLanguage(aiAnswerLanguage)).promptName;
-    await navigator.clipboard.writeText(`${result.title}\n\n字幕\n${result.transcript}\n\n请根据内容体裁选择合适的总结框架，用${language}回答。`);
+    await navigator.clipboard.writeText(`${result.title}\n\n字幕\n${result.transcript}\n\n用${language}回答。`);
     status.textContent = "字幕已复制。";
   } catch (error) {
     status.textContent = error.message || "无法复制字幕。";

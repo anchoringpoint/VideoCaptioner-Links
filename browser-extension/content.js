@@ -112,7 +112,18 @@
       status.textContent = "无法连接扩展后台，请刷新播放页。";
     }
   });
-  menu.append(notes, copyLink);
+  const batchSpace = document.createElement("button");
+  batchSpace.type = "button";
+  batchSpace.textContent = "去该 UP 主空间批量成组";
+  batchSpace.addEventListener("click", async event => {
+    if (!event.isTrusted || currentVideo()?.site !== "bilibili") return;
+    dismiss(more);
+    try {
+      const result = await sendBackground({type: "vcl-batch-open-space"});
+      if (result !== true) throw new Error(result?.error || "无法打开 UP 主空间。");
+    } catch (error) { status.textContent = error.message; }
+  });
+  menu.append(notes, batchSpace, copyLink);
   statusText.append(status, metrics);
   statusLine.append(statusText, retry, cancel);
   root.append(toolbar, statusLine, progress, modelCard);
@@ -313,6 +324,7 @@
     refreshCollection(video, listPage);
     copy.hidden = summarize.hidden = !page;
     copyLink.hidden = !video && !watchLaterSelection?.target;
+    batchSpace.hidden = video?.site !== "bilibili";
     notes.hidden = !page;
     more.hidden = copyLink.hidden && notes.hidden && collection.parentElement !== menu;
     const key = watchLaterSelection ? null : video?.key ?? "";
@@ -576,7 +588,7 @@
     }
     const answer = `用${vclAiAnswerLanguages.get(language).promptName}回答。`;
     if (summarize) return vclAiSummaryText(`${text}\n\n${answer}`, prompt);
-    return `${text}\n\n请根据内容体裁选择最合适的总结框架，${answer}`;
+    return `${text}\n\n${answer}`;
   }
 
   async function writeSubtitlePayload(payload, videoKey) {

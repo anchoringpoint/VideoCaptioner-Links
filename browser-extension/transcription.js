@@ -155,6 +155,9 @@
       const language = requestedLanguage ?? await languageFor();
       const cached = queued && await readSavedSubtitle(video.url, language);
       if (cached) return {ready: true, source: cached.source, degradedSegments: cached.degradedSegments};
+      if (queued?.groupProbe && !checkedPart && !(queued.siteCheckedAt > Date.now() - 600_000)) {
+        await new Promise(resolve => setTimeout(resolve, 1500 + Math.random() * 1500));
+      }
       const part = checkedPart ?? (video.site === "bilibili" ? await bilibiliPart(new URL(video.url)) : null);
       const cacheKeys = part?.cacheKeys ?? [video.url];
       const canonicalUrl = cacheKeys.find(url => url.includes("/video/BV")) ?? cacheKeys[0];
@@ -388,9 +391,12 @@
           if (await jobPage("resume", {id: paused.id})) return;
         } else await jobPage("cancel", {id: paused.id});
       }
-      const probe = queue.filter(task => task.batchProbe && task.status === "queued").slice(0, 3);
+      const availableProbes = queue.filter(task => task.batchProbe && task.status === "queued");
+      const probe = availableProbes[0]?.groupProbe ? availableProbes.slice(0, 1)
+        : availableProbes.filter(task => !task.groupProbe).slice(0, 3);
       if (probe.length) {
         await ensureQueueAlarm();
+        if (probe[0].groupProbe) await new Promise(resolve => setTimeout(resolve, 1500 + Math.random() * 1500));
         const remaining = new Map((await vclProbeCollection(probe)).map(task => [task.url, task]));
         for (const task of probe) {
           delete task.batchProbe;
@@ -620,9 +626,10 @@
           if (index < 0 || !pending(queue[index]) || (queue[index].automatic && queue[index].status === "queued")) {
             if (index >= 0) queue.splice(index, 1);
             queue.push({...queueItem({url: video.url, title: entry.title, collectionTask: entry.batchProbe}),
-              batchProbe: entry.batchProbe === true});
+              batchProbe: entry.batchProbe === true, groupProbe: entry.groupProbe === true});
           } else if (entry.batchProbe && queue[index].status === "queued") {
             queue[index].batchProbe = true;
+            if (entry.groupProbe) queue[index].groupProbe = true;
             queue[index].collectionTask = true;
           } else if (entry.batchProbe) {
             queue[index].collectionTask = true;
@@ -995,7 +1002,14 @@
     }
   });
 
+  vclStartBatchRecovery(changeQueue);
+
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type?.startsWith("vcl-batch-")) {
+      if (sender.id !== chrome.runtime.id || sender.frameId > 0) return false;
+      vclHandleBatch(message, sender, changeQueue).then(reply, error => reply({error: error.message}));
+      return true;
+    }
     const fromOptions = sender.id === chrome.runtime.id && sender.url?.split("#", 1)[0] === optionsPage;
     if (sender.id === chrome.runtime.id && sender.url === popupPage
       && ["vcl-popup-snapshot", "vcl-popup-transcript"].includes(message?.type)) {

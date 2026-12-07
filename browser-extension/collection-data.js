@@ -41,7 +41,7 @@ function vclUniqueEpisodes(entries) {
 
 function vclCollectionAiText(parts, language) {
   const content = parts.map(part => `## P${part.number}：${vclMarkdownText(part.title)}\n\n${part.transcript}`).join("\n\n");
-  const instruction = `请按内容体裁选择最合适的总结框架，串联概括各集内容。用${language}回答。`;
+  const instruction = `串联概括各集内容。用${language}回答。`;
   return `${instruction}\n\n${content}`;
 }
 

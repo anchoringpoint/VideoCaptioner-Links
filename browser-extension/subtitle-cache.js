@@ -83,6 +83,8 @@ function saveSubtitle(urls, source, result, draftKey) {
         history.put([entry, ...previous].slice(0, 24), "recent");
       };
     }
+  }).then(() => {
+    if (typeof vclRefreshBatches === "function") void vclRefreshBatches().catch(() => {});
   });
 }
 
@@ -155,6 +157,7 @@ async function savedSubtitleKeys() {
 }
 
 async function manageSubtitleCache(memberUrls, action = "inspect") {
+  const batchUrls = typeof vclBatchPinnedUrls === "function" ? new Set(await vclBatchPinnedUrls()) : new Set();
   const now = Date.now();
   const expiry = now - SUBTITLE_RETENTION_DAYS * SUBTITLE_DAY_MS;
   const stats = {totalBytes: 0, outsideBytes: 0};
@@ -166,7 +169,7 @@ async function manageSubtitleCache(memberUrls, action = "inspect") {
         const cursor = request.result;
         if (!cursor) return;
         const {savedAt, urls} = cursor.value;
-        const inList = urls.some(url => memberUrls?.has(url));
+        const inList = urls.some(url => memberUrls?.has(url) || batchUrls.has(url));
         const listUnavailable = memberUrls === null && urls.some(url => url.startsWith("https://www.bilibili.com/"));
         if (!inList && !listUnavailable && savedAt <= expiry) cursor.delete();
         cursor.continue();
@@ -182,7 +185,7 @@ async function manageSubtitleCache(memberUrls, action = "inspect") {
       const url = cursor.key.slice(cursor.key.indexOf(":") + 1);
       const bilibili = url.startsWith("https://www.bilibili.com/");
       const unknown = bilibili && memberUrls === null;
-      const pinned = (record.urls ?? [url]).some(link => memberUrls?.has(link));
+      const pinned = (record.urls ?? [url]).some(link => memberUrls?.has(link) || batchUrls.has(link));
       const outsideSince = pinned ? undefined : record.outsideSince ?? (bilibili ? undefined : record.savedAt) ?? now;
       if (!pinned && !unknown && (action === "clear" || (action === "expire" && outsideSince <= expiry))) {
         cursor.delete();

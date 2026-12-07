@@ -1,0 +1,36 @@
+.vcl-batch-card { display: grid; gap: 7px; }
+.vcl-batch-card[hidden], .vcl-batch-card [hidden], #vcl-space-batch [hidden], #vcl-space-batch[hidden] { display: none !important; }
+.vcl-batch-card h2, .vcl-batch-card p { margin: 0; }
+.vcl-batch-card h2 { font-size: 14px; }
+.vcl-batch-card input, .vcl-batch-card select { width: 100%; box-sizing: border-box; font: inherit; }
+.vcl-batch-card progress { width: 100%; height: 6px; accent-color: #216543; }
+.vcl-batch-card button, .vcl-batch-card a { margin: 3px 6px 3px 0; }
+.vcl-batch-card summary { cursor: pointer; }
+.vcl-batch-card p:empty { display: none; }
+#batch-card { margin-top: 7px; }
+#batch-card button { border: 1px solid var(--border); border-radius: 7px; background: var(--panel); padding: 4px 6px; }
+#batch-card a { color: var(--accent); }
+#vcl-space-batch { font: 13px/1.4 system-ui, sans-serif; color: #173c30; }
+#vcl-space-batch button, #vcl-space-batch label, #vcl-space-batch .vcl-batch-card, #vcl-space-batch .vcl-space-controls {
+  border: 1px solid #a9cbbc; border-radius: 8px; background: #f8fcfa; color: inherit;
+}
+#vcl-space-batch button { padding: 5px 8px; font: inherit; cursor: pointer; }
+#vcl-space-batch button:disabled { opacity: .55; cursor: default; }
+#vcl-space-batch > button, #vcl-space-batch label, #vcl-space-batch .vcl-batch-card, #vcl-space-batch .vcl-space-controls {
+  position: fixed; z-index: 1000;
+}
+#vcl-space-batch label { display: flex; align-items: center; gap: 3px; padding: 2px 4px; cursor: pointer; }
+#vcl-space-batch label input { margin: 0; accent-color: #216543; }
+#vcl-space-batch .vcl-space-controls {
+  bottom: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px;
+}
+#vcl-space-batch .vcl-space-controls button:last-of-type { background: #216543; color: white; }
+#vcl-space-batch .vcl-batch-card { right: 12px; bottom: 96px; width: min(310px, calc(100vw - 24px)); padding: 10px; }
+#vcl-space-batch a { color: inherit; }
+@media (prefers-color-scheme: dark) {
+  #vcl-space-batch { color: #d9eee4; }
+  #vcl-space-batch button, #vcl-space-batch label, #vcl-space-batch .vcl-batch-card, #vcl-space-batch .vcl-space-controls {
+    background: #20342c; border-color: #4e6c60;
+  }
+}

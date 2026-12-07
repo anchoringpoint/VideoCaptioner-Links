@@ -117,7 +117,7 @@ el("copy-ai").onclick = async () => {
     const text = vclCollectionAiText(note.parts, language);
     if (vclCollectionNeedsAttachment(text)) {
       const name = `${vclFileName(note.record.title)}-合集字幕.md`;
-      await navigator.clipboard.writeText(`请根据附件《${name}》的内容体裁选择最合适的总结框架，串联概括各集要点。用${language}回答。`);
+      await navigator.clipboard.writeText(`请根据附件《${name}》串联概括各集要点。用${language}回答。`);
       vclDownloadText(vclNoteText(note.record, note.parts), name, "text/markdown");
       status.textContent = "全文已下载为 Markdown 附件。请在 AI 对话上传附件，再粘贴已复制的提示。";
     } else {

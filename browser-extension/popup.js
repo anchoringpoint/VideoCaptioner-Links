@@ -87,7 +87,7 @@ function showRecent(items = []) {
         const language = vclAiAnswerLanguages.get(vclAiAnswerLanguage(aiAnswerLanguage)).promptName;
         const description = result.description?.trim();
         const text = [result.title?.trim() || item.title, description && description !== "-" ? `简介\n${description}` : "",
-          `字幕\n${result.transcript}`, `请根据内容体裁选择最合适的总结框架，用${language}回答。`].filter(Boolean).join("\n\n");
+          `字幕\n${result.transcript}`, `用${language}回答。`].filter(Boolean).join("\n\n");
         await navigator.clipboard.writeText(text);
         button.textContent = "已复制";
         el("notice").textContent = "";
@@ -251,6 +251,7 @@ showSettings();
 for (const control of [platform, automatic, ...modes]) control.disabled = false;
 void refreshModel();
 void refresh();
+vclMountBatchCard(el("batch-card"));
 setInterval(() => {
   void refresh();
   void refreshModel();

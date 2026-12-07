@@ -60,7 +60,12 @@ function vclNoteText(record, parts = [], createdAt = new Date()) {
     url && `> **原视频** [打开视频](${url})`,
   ].filter(Boolean).join("\n");
   const description = record.description && `## 简介\n\n${vclMarkdownText(record.description)}`;
-  const body = parts.length ? parts.map((part, index) =>
+  const body = record.batch && parts.length ? [
+    "## 目录", ...parts.map(part => `- [${part.order}. ${vclMarkdownText(part.title)}](#batch-${part.order})`),
+    "", ...parts.map(part => `<a id="batch-${part.order}"></a>\n\n## [${part.order}/${record.total}] ${vclMarkdownText(part.title)}\n\n${[
+      part.description && vclMarkdownText(part.description), vclNoteBody(part),
+    ].filter(Boolean).join("\n\n")}\n`),
+  ].join("\n") : parts.length ? parts.map((part, index) =>
     `## P${part.number ?? index + 1}：${vclMarkdownText(part.title || "分集")}\n\n${vclNoteBody(part)}`).join("\n\n")
     : `## 字幕\n\n${vclNoteBody(record)}`;
   return [`---\n${frontmatter}\n---`, `# ${vclMarkdownText(title)}`, overview, description, body].filter(Boolean).join("\n\n") + "\n";

@@ -6,6 +6,10 @@
   <meta name="color-scheme" content="light dark">
   <title>VideoCaptioner Links</title>
   <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="batch.css">
+  <script src="batch-group.js" defer></script>
+  <script src="note-exporter.js" defer></script>
+  <script src="batch-ui.js" defer></script>
   <script src="video-page.js" defer></script>
   <script src="ai-platforms.js" defer></script>
   <script src="ai-answer-language.js" defer></script>
@@ -77,6 +81,7 @@
       </div>
     </section>
   </main>
+  <section id="batch-card" class="card vcl-batch-card" hidden></section>
   <footer>
     <span id="notice" class="notice ellipsis" role="status"></span>
     <nav aria-label="扩展工具">
