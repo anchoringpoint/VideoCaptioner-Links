@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>本地音视频转录 · VideoCaptioner Links</title>
+  <link rel="stylesheet" href="options.css">
+  <link rel="stylesheet" href="tools.css">
+  <script src="ai-answer-language.js" defer></script>
+  <script src="note-exporter.js" defer></script>
+  <script src="local-files.js" defer></script>
+  <script src="subtitle-cache.js" defer></script>
+  <script src="workbench.js" defer></script>
+</head>
+<body>
+<main class="settings tool-page">
+  <header class="card">
+    <a href="options.html">扩展选项</a>
+    <h1>本地音视频转录</h1>
+    <p class="hint">音视频在浏览器本机处理；关闭此页后，任务会继续，完成时发送桌面通知。</p>
+  </header>
+  <section class="card">
+    <div class="field">
+      <label for="language">音轨语种</label>
+      <select id="language"><option value="auto">自动识别</option><option value="zh">中文</option>
+        <option value="ja">日本語</option><option value="en">English</option></select>
+    </div>
+    <div class="drop-zone" id="drop-zone">
+      <label for="files">拖拽 MP3、WAV、M4A、MP4 或 WebM 到这里</label>
+      <input type="file" id="files" accept=".mp3,.wav,.m4a,.mp4,.webm" multiple>
+    </div>
+    <p id="status" role="status" class="feedback"></p>
+  </section>
+  <section class="card" id="tasks" hidden>
+    <div class="field"><label for="jobs">任务</label><select id="jobs"></select></div>
+    <p id="job-status" role="status"></p>
+    <progress id="progress" aria-label="转录进度" hidden></progress>
+    <div class="link-row">
+      <button id="cancel" type="button" hidden>取消任务</button>
+      <button id="remove" type="button" hidden>移除任务</button>
+    </div>
+    <ol class="text-segments" id="segments" aria-label="带时间戳的字幕"></ol>
+    <div class="link-row" id="exports" hidden>
+      <button id="copy-ai" type="button">复制给 AI</button>
+      <button id="save-txt" type="button">下载 .txt</button>
+      <button id="save-srt" type="button">下载 .srt</button>
+    </div>
+  </section>
+</main>
+</body>
+</html>

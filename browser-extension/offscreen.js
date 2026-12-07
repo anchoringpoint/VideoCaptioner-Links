@@ -27,6 +27,9 @@ function scheduleIdle() {
 function report(job, state) {
   if (job.controller.signal.aborted) return;
   job.state = state;
+  if (job.local && state.phase !== "ready" && state.phase !== "error") {
+    return changeLocalJob(job.id, {progress: state}).catch(error => console.warn("VideoCaptioner local progress:", error));
+  }
   if (job.queued && state.phase !== "ready" && state.phase !== "error") return;
   return chrome.runtime.sendMessage({
     type: "vcl-offscreen-state", tabId: job.tabId, url: job.url, state,
@@ -224,7 +227,11 @@ function infer(worker, samples, job, onStep) {
 function draftResult(job, draft) {
   const transcript = mergeSegments(draft.partialSegments) || "[音轨未检出语音]";
   const degradedSegments = draft.partialSegments.filter(segment => segment.degraded).length;
-  return {phase: "ready", transcript, degradedSegments, title: job.media.title, description: job.media.description};
+  const segments = draft.partialSegments.filter(segment => segment.text || segment.degraded)
+    .map(({start, end, text, degraded}) => ({startSec: start / SAMPLE_RATE, endSec: end / SAMPLE_RATE,
+      text: degraded ? "[该段识别异常]" : text}));
+  return {phase: "ready", transcript, segments, degradedSegments, language: draft.language || job.language, title: job.media.title,
+    author: job.media.author, description: job.media.description};
 }
 
 async function recognize(job, samples, saved) {
@@ -245,12 +252,11 @@ async function recognize(job, samples, saved) {
   let measuredSamples = 0;
   let measuredMs = 0;
 
-  function update(step = "recognizing") {
-    const remainingSeconds = measuredSamples
-      ? Math.ceil(measuredMs * (samples.length - covered) / (1000 * measuredSamples))
-      : undefined;
+  function update(step = "recognizing", checkpointed = false) {
+    if (job.local && !checkpointed) return;
+    const timing = vclLocalProgress(measuredMs, measuredSamples, samples.length - covered, SAMPLE_RATE);
     void report(job, {phase: "processing", step, completed: partialSegments.length,
-      total: partialSegments.length + pendingSegments.length, resumed, degraded, remainingSeconds});
+      total: partialSegments.length + pendingSegments.length, resumed, degraded, ...timing});
   }
 
   async function checkpoint() {
@@ -259,7 +265,7 @@ async function recognize(job, samples, saved) {
     signal.throwIfAborted();
   }
 
-  update(resumed ? "resuming" : "recognizing");
+  update(resumed ? "resuming" : "recognizing", true);
   while (pendingSegments.length) {
     signal.throwIfAborted();
     await pauseAtBoundary(job);
@@ -283,11 +289,12 @@ async function recognize(job, samples, saved) {
       measuredSamples += end - start;
     }
     partialSegments.push({start, end, text: result.text, ...(result.degraded ? {degraded: true} : {})});
+    if (result.language && !draft.language) draft.language = result.language;
     pendingSegments.shift();
     covered = end;
     if (result.degraded) degraded += 1;
     await checkpoint();
-    update();
+    update("recognizing", true);
   }
   return draftResult(job, draft);
 }
@@ -309,7 +316,7 @@ async function run(job) {
     await prepareModel(job);
     signal.throwIfAborted();
     await pauseAtBoundary(job);
-    const blob = await download(job);
+    const blob = job.local ? await vclLocalMedia(job.id) : await download(job);
     signal.throwIfAborted();
     await pauseAtBoundary(job);
     await report(job, {phase: "processing", step: "decoding"});
@@ -318,7 +325,7 @@ async function run(job) {
       samples = await decodeTrack(blob);
     } catch (error) {
       console.warn("VideoCaptioner audio decode:", error);
-      throw new Error("下载完成，浏览器无法解码这条音轨。");
+      throw new Error(job.local ? "浏览器无法解码该文件。请检查文件是否损坏，或先转换为 WAV。" : "下载完成，浏览器无法解码这条音轨。");
     }
     const inferenceStarted = performance.now();
     result = await recognize(job, samples, draft);
@@ -353,13 +360,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   } else if (message.type === "status" || message.type === "paused") {
     const job = message.type === "status" ? active : paused;
     if (job) {
-      const {id, tabId, url, queued, state, cacheKeys, language, source, draftKey} = job;
-      reply({id, tabId, url, queued, state, cacheKeys, language, source, draftKey});
+      const {id, tabId, url, queued, state, cacheKeys, language, source, draftKey, local} = job;
+      reply({id, tabId, url, queued, state, cacheKeys, language, source, draftKey, local});
     } else reply(null);
   } else if (message.type === "start" && !active) {
     idle.cancel();
-    const {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage, modelSource} = message;
-    active = {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage, modelSource,
+    const {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage, modelSource, local} = message;
+    active = {id, tabId, url, media, language, source, cacheKeys, draftKey, legacyDraftKey, queued, lowUsage, modelSource, local,
       controller: new AbortController()};
     void run(active);
     reply(true);

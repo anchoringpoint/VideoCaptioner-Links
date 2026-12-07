@@ -1,6 +1,6 @@
 const API = "https://api.bilibili.com";
-importScripts("video-page.js", "subtitle-cache.js", "local-update.js", "model-queue.js",
-  "ai-platforms.js", "ai-launch.js", "transcription.js");
+importScripts("video-page.js", "local-files.js", "subtitle-cache.js", "local-update.js", "model-queue.js",
+  "ai-platforms.js", "ai-launch.js", "collection-data.js", "collection-source.js", "transcription.js");
 
 const localUpdateAlarm = "vcl-local-update";
 
@@ -79,11 +79,11 @@ async function bilibiliPart(pageUrl, signal) {
   const ids = [id, video.bvid, video.aid && `av${video.aid}`];
   const cacheKeys = [...new Set(ids.filter(value => /^(?:BV[0-9A-Za-z]+|av[1-9]\d*)$/.test(value ?? ""))
     .map(value => `https://www.bilibili.com/video/${value}/${suffix}`))];
-  return {query, cid, title, description: video.desc, video, pageNumber, cacheKeys};
+  return {query, cid, title, author: video.owner?.name, description: video.desc, video, pageNumber, cacheKeys};
 }
 
 async function bilibiliAudio(part, lowUsage = false) {
-  const {query, cid, title, description} = part;
+  const {query, cid, title, author, description} = part;
   const playback = await apiData("/x/player/playurl", {...query, cid, fnval: 16, qn: 16}, "include");
   const tracks = (Array.isArray(playback.dash?.audio) ? playback.dash.audio : [])
     .filter(track => (track?.mimeType ?? track?.mime_type) === "audio/mp4" || /^mp4a\./.test(track?.codecs ?? ""))
@@ -108,10 +108,10 @@ async function bilibiliAudio(part, lowUsage = false) {
     if (urls.length) break;
   }
   if (!urls.length) throw new Error("B 站未提供可下载的音轨，请确认视频在站内可播放。");
-  return {urls: [...new Set(urls)], title, description, type: "audio/mp4"};
+  return {urls: [...new Set(urls)], title, author, description, type: "audio/mp4"};
 }
 
-async function readBilibiliSubtitles({query, cid, title, description, video, pageNumber}, signal) {
+async function readBilibiliSubtitles({query, cid, title, author, description, video, pageNumber}, signal) {
   // The public view data describes the first part. Other parts need their own track list.
   const publicTracks = pageNumber === 1 ? video.subtitle?.list : undefined;
   let track = pickSubtitle(publicTracks);
@@ -132,7 +132,11 @@ async function readBilibiliSubtitles({query, cid, title, description, video, pag
   const transcript = lines.map(line => typeof line?.content === "string" ? line.content.trim() : "")
     .filter(Boolean).join("\n");
   if (!transcript) throw new Error("当前字幕轨没有可复制的文本。");
-  return {title, description, transcript};
+  const segments = lines.filter(line => typeof line?.content === "string" && line.content.trim()
+    && line.from != null && Number.isFinite(Number(line.from)))
+    .map(line => ({startSec: Number(line.from), endSec: line.to != null && Number.isFinite(Number(line.to)) ? Number(line.to) : Number(line.from),
+      text: line.content.trim()}));
+  return {title, author, description, transcript, segments, language: track.lan || undefined};
 }
 
 async function readWatchLater() {

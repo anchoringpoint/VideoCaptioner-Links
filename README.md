@@ -22,6 +22,8 @@
 
 YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会在可直接获取音轨时提供本地转录。[字幕来源与平台限制](browser-extension/README.md#字幕来源)
 
+播放页可将字幕导出为带时间链接的 Markdown 笔记。B 站合集可以批量备字幕并合并导出。工具栏还可打开本地音视频工作台，拖入文件后台转录并导出 SRT。[笔记、合集和本地转录](browser-extension/README.md#笔记合集与本地转录)
+
 ## 安装与更新
 
 下载扩展 ZIP 并解压。在 `edge://extensions/` 或 `chrome://extensions/` 开启开发者模式，加载包含 `manifest.json` 的目录，再打开或刷新视频页。需要 Chrome 116 或同等 Chromium 版本。

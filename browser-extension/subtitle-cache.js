@@ -4,10 +4,14 @@ const SUBTITLE_DAY_MS = 86400_000;
 
 function subtitleTransaction(stores, mode, operation) {
   subtitleDatabase ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("video-captioner", 2);
+    const request = indexedDB.open("video-captioner", 3);
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) request.result.createObjectStore("subtitles");
       if (event.oldVersion < 2) request.result.createObjectStore("drafts");
+      if (event.oldVersion < 3) {
+        request.result.createObjectStore("localJobs", {keyPath: "id"});
+        request.result.createObjectStore("localResults");
+      }
     };
     request.onsuccess = () => {
       const database = request.result;
@@ -57,15 +61,59 @@ function readSavedSubtitle(url, language) {
 }
 
 function saveSubtitle(urls, source, result, draftKey) {
-  const {title, description, transcript, degradedSegments, transcriptionLanguage, elapsedMs} = result;
+  const {title, author, description, transcript, segments, language, degradedSegments, transcriptionLanguage, elapsedMs} = result;
   const savedAt = Date.now();
   return subtitleTransaction(draftKey ? ["subtitles", "drafts"] : ["subtitles"], "readwrite", transaction => {
     const store = transaction.objectStore("subtitles");
     for (const url of urls) {
-      store.put({title, description, transcript, degradedSegments, transcriptionLanguage, elapsedMs, source, savedAt, urls},
+      store.put({title, author, description, transcript, segments, language, degradedSegments, transcriptionLanguage, elapsedMs, source, savedAt, urls},
         `${source}:${url}`);
     }
     if (draftKey) transaction.objectStore("drafts").delete(draftKey);
+  });
+}
+
+function readLocalJobs() {
+  return subtitleTransaction(["localJobs"], "readonly", transaction => transaction.objectStore("localJobs").getAll());
+}
+
+function addLocalJob(job) {
+  return subtitleTransaction(["localJobs"], "readwrite", transaction => transaction.objectStore("localJobs").add(job));
+}
+
+function changeLocalJob(id, change, result) {
+  return subtitleTransaction(["localJobs", "localResults", "drafts"], "readwrite", transaction => {
+    const jobs = transaction.objectStore("localJobs");
+    const request = jobs.get(id);
+    let next;
+    request.onsuccess = () => {
+      const job = request.result;
+      if (!job || !vclLocalPending(job)) return;
+      next = {...job, ...change};
+      jobs.put(next);
+      if (change.status && !vclLocalPending(next)) {
+        transaction.objectStore("drafts").delete(`local:${id}`);
+        if (result) transaction.objectStore("localResults").put(result, id);
+      }
+    };
+    return {get result() { return next; }};
+  });
+}
+
+function readLocalResult(id) {
+  return subtitleTransaction(["localResults"], "readonly", transaction => transaction.objectStore("localResults").get(id));
+}
+
+function removeLocalResult(id) {
+  return subtitleTransaction(["localJobs", "localResults"], "readwrite", transaction => {
+    const store = transaction.objectStore("localJobs");
+    const request = store.get(id);
+    request.onsuccess = () => {
+      if (request.result && !vclLocalPending(request.result)) {
+        store.delete(id);
+        transaction.objectStore("localResults").delete(id);
+      }
+    };
   });
 }
 

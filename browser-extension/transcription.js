@@ -4,6 +4,8 @@
   const queueAlarm = "vcl-watch-later-queue";
   const syncAlarm = "vcl-watch-later-sync";
   const optionsPage = chrome.runtime.getURL("options.html");
+  const workbenchPage = chrome.runtime.getURL("workbench.html");
+  const collectionPage = chrome.runtime.getURL("collection.html");
   const retryMinutes = [1, 5, 30, 120, 1440];
   const PARTIAL_TRANSCRIPTION_MESSAGE = "部分片段识别失败或出现重复，请重试以获取完整字幕。";
   const SUBTITLE_LOOKUP_TIMEOUT_MS = 25_000;
@@ -112,6 +114,7 @@
     return {
       formats: [...audio, ...combined].map(format => ({url: format.url, type: format.mimeType.split(";")[0]})),
       title: player?.videoDetails?.title,
+        author: player?.videoDetails?.author,
       description: player?.videoDetails?.shortDescription,
     };
   }
@@ -125,7 +128,7 @@
         const url = new URL(format.url);
         if (url.protocol === "https:" && !url.username && !url.password
           && url.hostname.endsWith(".googlevideo.com") && url.pathname === "/videoplayback") {
-          return {urls: [url.href], type: format.type, title: result.title, description: result.description};
+          return {urls: [url.href], type: format.type, title: result.title, author: result.author, description: result.description};
         }
       } catch {
         // Ignore an invalid URL returned by the player.
@@ -158,7 +161,7 @@
       const draftKey = `${requestedLanguage ? "manual:" : ""}${language}:${part?.cid ?? ""}:${canonicalUrl}`;
       const legacyDraftKey = !requestedLanguage && language === "auto"
         ? `${video.site === "bilibili" ? "zh" : "en"}:${part?.cid ?? ""}:${canonicalUrl}` : undefined;
-      if (part && !checkedPart) {
+      if (part && !checkedPart && !(queued?.siteCheckedAt > Date.now() - 600_000)) {
         const subtitles = await readBilibiliSubtitles(part);
         if (subtitles) {
           await saveSubtitle(cacheKeys, "site", subtitles);
@@ -253,6 +256,23 @@
 
   async function finish(job, queue) {
     let state = job.state;
+    if (job.local) {
+      const ready = state.phase === "ready";
+      const saved = await changeLocalJob(job.id,
+        {status: ready ? "ready" : "error", progress: undefined, message: state.message, finishedAt: Date.now()},
+        ready ? {...state, platform: "本地文件", language: state.language || job.language} : undefined);
+      await jobPage("release", {id: job.id});
+      if (saved) {
+        await vclRemoveLocalMedia(job.id).catch(error => console.warn("VideoCaptioner local cleanup:", error));
+        if (ready) {
+          await chrome.notifications.create(`vcl-local:${job.id}`, {
+            type: "basic", iconUrl: chrome.runtime.getURL("icon-v-128.png"),
+            title: "本地转录完成", message: saved.title.slice(0, 100),
+          }).catch(() => {});
+        }
+      }
+      return;
+    }
     const source = job.source ?? job.language;
     const task = job.queued ? queue.find(item => item.id === job.id && item.status === "running")
       : state.phase === "ready" && queue.find(item => job.cacheKeys.includes(item.url));
@@ -343,6 +363,44 @@
         if (queue.some(item => item.id === paused.id && item.status === "running")) {
           if (await jobPage("resume", {id: paused.id})) return;
         } else await jobPage("cancel", {id: paused.id});
+      }
+      const local = (await readLocalJobs()).filter(vclLocalPending)
+        .sort((left, right) => left.createdAt - right.createdAt)[0];
+      if (local) {
+        await ensureQueueAlarm();
+        starting = {id: local.id};
+        try {
+          await ensureJobPage();
+          await changeLocalJob(local.id, {status: "running", progress: {phase: "processing", step: "reading"}});
+          const started = await jobPage("start", {id: local.id, local: true, language: local.language,
+            cacheKeys: [], draftKey: `local:${local.id}`, media: {title: local.title}, lowUsage: false});
+          if (!started) throw new Error("无法启动本地转录，请重新选择文件。");
+        } catch (error) {
+          await changeLocalJob(local.id, {status: "error", message: error.message, finishedAt: Date.now()});
+          await vclRemoveLocalMedia(local.id).catch(() => {});
+          void runQueue().catch(() => {});
+        } finally {
+          starting = undefined;
+        }
+        return;
+      }
+      const probe = queue.filter(task => task.batchProbe && task.status === "queued").slice(0, 3);
+      if (probe.length) {
+        await ensureQueueAlarm();
+        const remaining = new Map((await vclProbeCollection(probe)).map(task => [task.url, task]));
+        for (const task of probe) {
+          delete task.batchProbe;
+          const unchecked = remaining.get(task.url);
+          if (unchecked) {
+            task.siteCheckedAt = unchecked.siteCheckedAt;
+          } else {
+            updateTask(task, "ready");
+            task.source = (await readSavedSubtitle(task.url, "auto"))?.source;
+          }
+        }
+        await saveQueue(queue);
+        void runQueue().catch(() => {});
+        return;
       }
       const auto = settings.watchLaterAuto !== false && settings.watchLaterSync?.ok;
       const now = Date.now();
@@ -468,7 +526,7 @@
     return {
       id: crypto.randomUUID(), url: entry.url, urls: entry.urls,
       title: typeof entry.title === "string" ? entry.title.slice(0, 400) : entry.url,
-      status: "queued", automatic,
+      status: "queued", automatic, collectionTask: entry.collectionTask === true,
     };
   }
 
@@ -483,7 +541,13 @@
           const index = queue.findIndex(item => item.url === video.url);
           if (index < 0 || !pending(queue[index]) || (queue[index].automatic && queue[index].status === "queued")) {
             if (index >= 0) queue.splice(index, 1);
-            queue.push(queueItem({url: video.url, title: entry.title}));
+            queue.push({...queueItem({url: video.url, title: entry.title, collectionTask: entry.batchProbe}),
+              batchProbe: entry.batchProbe === true});
+          } else if (entry.batchProbe && queue[index].status === "queued") {
+            queue[index].batchProbe = true;
+            queue[index].collectionTask = true;
+          } else if (entry.batchProbe) {
+            queue[index].collectionTask = true;
           }
         }
       } else {
@@ -545,15 +609,15 @@
           ]);
         const previousQueue = JSON.stringify(watchLaterQueue);
         const members = new Set(items.flatMap(item => item.urls));
-        const queue = watchLaterQueue.filter(task => members.has(task.url));
+        const queue = watchLaterQueue.filter(task => task.collectionTask || members.has(task.url));
         if (queue.length !== watchLaterQueue.length) {
           const active = await jobStatus();
-          if (active?.queued && !members.has(active.url)) {
+          if (active?.queued && !queue.some(task => task.id === active.id)) {
             if (terminal(active)) await finish(active, watchLaterQueue);
             else await jobPage("cancel", {id: active.id});
           }
           const paused = await jobStatus("paused");
-          if (paused && !members.has(paused.url)) await jobPage("cancel", {id: paused.id});
+          if (paused && !queue.some(task => task.id === paused.id)) await jobPage("cancel", {id: paused.id});
         }
         const automatic = watchLaterAuto !== false;
         if (automatic) {
@@ -579,7 +643,7 @@
                 if (source !== previous.source) delete previous.degradedSegments;
                 previous.source = source;
               }
-              if (previous.status === "error" && !previous.automatic) {
+              if (previous.status === "error" && !previous.automatic && !previous.collectionTask) {
                 previous.automatic = true;
                 updateTask(previous, "queued");
               }
@@ -658,7 +722,10 @@
     if (alarm.name === queueAlarm) void runQueue().catch(() => {});
     if (alarm.name === syncAlarm) void startWatching().catch(() => {});
   });
-  chrome.runtime.onStartup.addListener(() => { void startWatching().catch(() => {}); });
+  chrome.runtime.onStartup.addListener(() => {
+    void runQueue().catch(() => {});
+    void startWatching().catch(() => {});
+  });
   chrome.runtime.onInstalled.addListener(details => {
     const upgraded = details.reason === "update" && details.previousVersion
       && details.previousVersion !== chrome.runtime.getManifest().version;
@@ -702,6 +769,11 @@
       return {canceled: true, message: "播放页正在切换，请在当前视频重新点击。"};
     }
     if (message.type === "vcl-subtitle-status") return subtitleStatus(video);
+    if (message.type === "vcl-save-youtube") {
+      if (video.site !== "youtube" || typeof message.result?.transcript !== "string") return false;
+      await saveSubtitle([video.url], "site", message.result);
+      return true;
+    }
     if (message.type === "vcl-copy-ai-fallback") {
       if (typeof message.text !== "string" || !message.text.trim()) return false;
       clipboardOperations += 1;
@@ -753,7 +825,105 @@
     }
   }
 
+  async function changeWorkbench(message) {
+    if (!VCL_LOCAL_ID.test(message.id ?? "")) throw new Error("本地任务 ID 无效。");
+    const id = message.id;
+    if (message.type === "vcl-local-add") {
+      if (typeof message.name !== "string" || !VCL_LOCAL_FILE.test(message.name)
+        || !VCL_LOCAL_LANGUAGES.includes(message.language)) throw new Error("文件格式或语种无效。");
+      const file = await vclLocalMedia(id);
+      if (!file.size) throw new Error("文件为空。");
+      await addLocalJob({id, title: message.name.slice(-240), language: message.language,
+        status: "queued", createdAt: Date.now()});
+      await ensureQueueAlarm();
+    } else if (message.type === "vcl-local-cancel") {
+      await serialQueue(async () => {
+        const active = await jobStatus();
+        if (active?.id === id && terminal(active)) return finish(active, []);
+        if (active?.id === id) await jobPage("cancel", {id});
+        if (await changeLocalJob(id, {status: "canceled", progress: undefined, finishedAt: Date.now()})) {
+          await vclRemoveLocalMedia(id).catch(() => {});
+        }
+      });
+    } else await removeLocalResult(id);
+    void runQueue().catch(() => {});
+    return true;
+  }
+
+  async function openCollection(sender, message) {
+    const address = sender.url ?? sender.tab.url;
+    if (!vclCollectionPage(address) && vclVideoPage(address)?.site !== "bilibili") return false;
+    const id = crypto.randomUUID();
+    const visible = vclUniqueEpisodes(Array.isArray(message.visible) ? message.visible.slice(0, 1500) : []);
+    await chrome.storage.session.set({[`vcl-collection:${id}`]: {address, visible}});
+    await chrome.tabs.create({url: `${collectionPage}#${id}`});
+    return true;
+  }
+
+  async function handleCollection(message, sender) {
+    const id = sender.url.split("#")[1];
+    if (!VCL_LOCAL_ID.test(id ?? "")) throw new Error("请从 B 站播放页打开合集面板。");
+    const key = `vcl-collection:${id}`;
+    const context = (await chrome.storage.session.get(key))[key];
+    if (!context) throw new Error("请从 B 站重新打开合集面板。");
+    if (message.type === "vcl-collection-open") {
+      if (!context.collection) {
+        context.collection = await vclGetCollection(context.address, context.visible);
+        await chrome.storage.session.set({[key]: context});
+      }
+      return context.collection;
+    }
+    const entries = context.collection?.entries ?? [];
+    const chosen = new Set(Array.isArray(message.urls) ? message.urls : []);
+    if (message.type === "vcl-collection-status") {
+      const [keys, snapshot] = await Promise.all([savedSubtitleKeys(), queueSnapshot()]);
+      const urls = new Set([...keys].map(item => item.slice(item.indexOf(":") + 1)));
+      const tasks = new Map(snapshot.queue.map(task => [task.url, task]));
+      return entries.map(({url}) => {
+        const task = tasks.get(url);
+        return {url, status: urls.has(url) ? "ready" : task?.status === "ready" ? "missing" : task?.status ?? "missing",
+          progress: task?.progress, message: task?.message, batchProbe: task?.batchProbe};
+      });
+    }
+    const selected = entries.filter(entry => chosen.has(entry.url));
+    if (message.type === "vcl-collection-enqueue") {
+      const keys = await savedSubtitleKeys();
+      const cached = new Set([...keys].map(item => item.slice(item.indexOf(":") + 1)));
+      const missing = selected.filter(entry => !cached.has(entry.url));
+      if (missing.length) await changeQueue({type: "vcl-watch-later-enqueue",
+        items: missing.map(entry => ({...entry, batchProbe: true}))});
+      return {siteOrCached: selected.length - missing.length, queued: missing.length};
+    }
+    const records = await Promise.all(selected.map(async entry => {
+      const saved = await readSavedSubtitle(entry.url, "auto");
+      return saved ? {...saved, ...entry} : null;
+    }));
+    return {record: context.collection.record, parts: records.filter(Boolean)};
+  }
+
+  chrome.notifications.onClicked.addListener(notificationId => {
+    const id = notificationId.replace(/^vcl-local:/, "");
+    if (id !== notificationId && VCL_LOCAL_ID.test(id)) {
+      void chrome.tabs.create({url: `${workbenchPage}#${id}`});
+    }
+  });
+
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender.id === chrome.runtime.id && sender.url?.split("#")[0] === collectionPage
+      && ["vcl-collection-open", "vcl-collection-status", "vcl-collection-enqueue", "vcl-collection-notes"].includes(message?.type)) {
+      handleCollection(message, sender).then(reply, error => reply({error: error.message}));
+      return true;
+    }
+    if (sender.id === chrome.runtime.id && sender.frameId === 0 && sender.tab?.id !== undefined
+      && message?.type === "vcl-open-collection") {
+      openCollection(sender, message).then(reply, error => reply({error: error.message}));
+      return true;
+    }
+    if (sender.id === chrome.runtime.id && sender.url?.split("#")[0] === workbenchPage
+      && ["vcl-local-add", "vcl-local-cancel", "vcl-local-remove"].includes(message?.type)) {
+      changeWorkbench(message).then(reply, error => reply({error: error.message}));
+      return true;
+    }
     if (message?.type === "vcl-offscreen-model" && sender.url === offscreenPage) {
       const operation = modelOperations.then(() => handleModelEvent(message));
       modelOperations = operation.catch(error => console.warn("VideoCaptioner model status:", error));
@@ -799,7 +969,7 @@
         .then(reply, () => reply(false));
       return true;
     }
-    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status",
+    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status", "vcl-save-youtube",
       "vcl-launch-ai", "vcl-copy-ai-fallback"].includes(message?.type)) {
       return false;
     }
@@ -818,7 +988,4 @@
     void chrome.tabs.get(tabId).then(tab => syncOnWatchLaterOpen(tab.url)).catch(() => {});
   });
   chrome.tabs.onRemoved.addListener(tabId => { void cancel(tabId, null, true).catch(() => {}); });
-  chrome.action.onClicked.addListener(() => {
-    void chrome.runtime.openOptionsPage().catch(error => console.warn("VideoCaptioner options:", error));
-  });
 })();

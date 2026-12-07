@@ -57,7 +57,33 @@
   modelStart.type = "button";
   modelStart.textContent = "立即后台下载";
   modelCard.append(modelHeading, modelHint, modelSource, modelStart);
-  root.append(summarize, copy, copyLink, retry, cancel, modelCard, progress, status, metrics);
+  const notes = document.createElement("details");
+  notes.className = "vcl-retry";
+  notes.hidden = true;
+  const noteSummary = document.createElement("summary");
+  noteSummary.textContent = "导出笔记";
+  notes.append(noteSummary);
+  vclMakeNoteButtons(notes, () => {
+    const video = currentVideo();
+    return recordedSubtitle && recordedSubtitle.key === video?.key ? {record: recordedSubtitle.note} : null;
+  }, status);
+  const collection = document.createElement("button");
+  collection.type = "button";
+  collection.className = "vcl-link";
+  collection.textContent = "批量处理多 P / 合集";
+  collection.hidden = true;
+  collection.addEventListener("click", async event => {
+    if (!event.isTrusted) return;
+    const links = document.querySelectorAll("#multi_page a[href], .video-pod a[href], .action-list-item-wrap a[href], .video-list a[href], .items a[href], [class*='collection'] a[href]");
+    const visible = Array.from(links, link => ({url: link.href, title: link.title || link.textContent}));
+    try {
+      const response = await sendBackground({type: "vcl-open-collection", visible});
+      if (response !== true) status.textContent = response?.error || "暂时无法打开合集面板。";
+    } catch {
+      status.textContent = "无法连接扩展后台，请刷新播放页。";
+    }
+  });
+  root.append(summarize, copy, copyLink, retry, notes, collection, cancel, modelCard, progress, status, metrics);
 
   let displayedKey = "";
   let watchLaterSelection;
@@ -122,6 +148,9 @@
       language: result.transcriptionLanguage ?? result.source,
       warning: subtitleWarning(result),
       stats: subtitleStats(result),
+      note: {...result, url: video.url, platform: video.site === "youtube" ? "YouTube" : "Bilibili",
+        title: result.title ?? fallback.title, author: result.author ?? fallback.author,
+        description: result.description ?? fallback.description},
       text: formatVideo({
         title: result.title ?? fallback.title, description: result.description ?? fallback.description,
         transcript: result.transcript,
@@ -142,6 +171,8 @@
   function updateRetry() {
     retry.hidden = copy.disabled || !recordedSubtitle || recordedSubtitle.source === "site";
     if (retry.hidden) retry.open = false;
+    notes.hidden = copy.disabled || !recordedSubtitle;
+    if (notes.hidden) notes.open = false;
   }
 
   async function copyRecorded(video) {
@@ -212,6 +243,10 @@
     scheduled = false;
     const video = currentVideo();
     const page = watchLaterSelection ? {site: "bilibili", watchLater: true} : video;
+    const listPage = vclCollectionPage(location.href);
+    collection.hidden = !listPage && page?.site !== "bilibili";
+    copy.hidden = summarize.hidden = !page;
+    if (!page) copyLink.hidden = true;
     const key = watchLaterSelection ? null : video?.key ?? "";
     if (key !== displayedKey) {
       displayedKey = key;
@@ -244,8 +279,8 @@
       if (anchor) playerResize.observe(anchor);
       playerAnchor = anchor;
     }
-    if (page) {
-      if (page.watchLater) copyLink.hidden = false;
+    if (page || listPage) {
+      if (page?.watchLater) copyLink.hidden = false;
       placeControls(anchor);
     }
     else root.remove();
@@ -311,12 +346,16 @@
     const segments = [...document.querySelectorAll(
       "ytd-transcript-segment-renderer, transcript-segment-view-model",
     )];
-    const lines = segments.filter(segment => segment.getClientRects().length > 0)
-      .map(segment => segment.querySelector(
+    const lines = segments.filter(segment => segment.getClientRects().length > 0).map(segment => {
+      const text = segment.querySelector(
         '.segment-text, #segment-text, span[role="text"]:not(.ytwTranscriptSegmentViewModelTimestampA11yLabel)',
-      )?.textContent.trim())
-      .filter(Boolean);
-    return lines.length ? lines.join("\n") : null;
+      )?.textContent.trim();
+      const timestamp = segment.querySelector(".segment-timestamp, [class*='Timestamp']")?.textContent.trim() ?? "";
+      const digits = /\d+(?::\d{1,2}){1,2}/.exec(timestamp)?.[0];
+      const startSec = digits?.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+      return {text, startSec};
+    }).filter(line => line.text);
+    return lines.length ? {transcript: lines.map(line => line.text).join("\n"), segments: vclNoteSegments(lines)} : null;
   }
 
   async function readYouTube(video, signal) {
@@ -330,8 +369,8 @@
 
     const expand = watch.querySelector("#description-inline-expander #expand");
     if (expand?.getClientRects().length) expand.click();
-    let transcript = youtubeTranscript();
-    if (!transcript) {
+    let captions = youtubeTranscript();
+    if (!captions) {
       const transcriptButton = await waitFor(() =>
         watch.querySelector("ytd-video-description-transcript-section-renderer button")
         ?? [...watch.querySelectorAll("#description button")].find(button =>
@@ -339,16 +378,17 @@
       2500, signal);
       if (!transcriptButton) throw new Error("YouTube 未显示此视频的文字稿入口。");
       transcriptButton.click();
-      transcript = await waitFor(youtubeTranscript, 10000, signal);
-      if (!transcript) throw new Error("YouTube 文字稿暂未加载，请重试。");
+      captions = await waitFor(youtubeTranscript, 10000, signal);
+      if (!captions) throw new Error("YouTube 文字稿暂未加载，请重试。");
     }
 
     const description = watch.querySelector("#description-inline-expander #expanded #description")
       ?? watch.querySelector("#description-inline-expander #expanded");
     return {
       title: watch.querySelector("ytd-watch-metadata h1").textContent,
+      author: currentMetadata().author,
       description: description?.innerText || document.querySelector('meta[name="description"]')?.content,
-      transcript,
+      ...captions,
     };
   }
 
@@ -369,7 +409,7 @@
     } catch {
       // Keep cached subtitles copyable if extension storage is temporarily unavailable.
     }
-    return `${text}\n\n用${vclAiAnswerLanguages.get(language).promptName}回答`;
+    return `${text}\n\n请根据内容体裁选择最合适的总结框架，用${vclAiAnswerLanguages.get(language).promptName}回答。`;
   }
 
   async function writeSubtitlePayload(payload, videoKey) {
@@ -409,6 +449,8 @@
       : "#v_desc .desc-info-text, #v_desc");
     return {
       title: title?.textContent || document.querySelector('meta[property="og:title"]')?.content,
+      author: document.querySelector(youtube ? "ytd-video-owner-renderer #channel-name a, ytd-channel-name a"
+        : ".up-name, .up-info-container .up-name")?.textContent.trim(),
       description: description?.innerText || document.querySelector('meta[name="description"]')?.content,
     };
   }
@@ -611,6 +653,7 @@
       const result = await readYouTube(video, request.signal);
       if (request.signal.aborted || currentVideo()?.key !== video.key) return;
       if (!result?.transcript) throw new Error("未读取到可复制的字幕。");
+      void sendBackground({type: "vcl-save-youtube", url: video.url, result}).catch(() => {});
       showJob({phase: "ready", source: "site", ...result});
     } catch (error) {
       if (request.signal.aborted || currentVideo()?.key !== video.key) return;

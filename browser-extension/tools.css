@@ -1,0 +1,12 @@
+.tool-page { max-width: 860px; }
+.tool-page [hidden] { display: none; }
+.tool-page progress { width: 100%; accent-color: #27724f; }
+.drop-zone { display: grid; gap: 12px; padding: 24px 14px; border: 1px dashed #648a73; border-radius: 12px; }
+.drop-zone[data-dragging] { outline: 2px solid #39855e; outline-offset: 3px; }
+.text-segments, .episode-list { max-height: 50vh; overflow: auto; padding: 0; list-style: none; }
+.text-segments li, .episode-list li { padding: 8px 0; border-bottom: 1px solid #7e8f8060; }
+.text-segments time { display: inline-block; min-width: 6ch; margin-right: 10px; font-variant-numeric: tabular-nums; }
+.episode-list label { display: flex; align-items: center; gap: 9px; }
+.episode-list small { display: block; margin-left: 28px; }
+.popup-page { min-width: 228px; padding: 12px; }
+.popup-page nav { display: grid; gap: 10px; }
