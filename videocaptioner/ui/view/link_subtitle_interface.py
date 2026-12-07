@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QUrl, pyqtSignal
@@ -23,6 +24,12 @@ from videocaptioner.ui.thread.link_subtitle_thread import (
 )
 
 
+def _default_download_dir() -> Path:
+    if os.name == "nt" and Path("D:/").is_dir():
+        return Path("D:/Download")
+    return Path(cfg.work_dir.value) / "链接下载"
+
+
 class LinkSubtitleInterface(QWidget):
     finished = pyqtSignal()
 
@@ -42,7 +49,6 @@ class LinkSubtitleInterface(QWidget):
         self.get_subtitles = PrimaryPushButton(self.tr("获取字幕"), self)
         self.download_videos = PushButton(self.tr("下载视频"), self)
         self.open_folder = PushButton(self.tr("打开下载目录"), self)
-        self.open_folder.setEnabled(False)
 
         actions = QHBoxLayout()
         actions.addWidget(self.get_subtitles)
@@ -138,7 +144,7 @@ class LinkSubtitleInterface(QWidget):
         self._show_counts(0)
         self.worker = LinkSubtitleThread(
             urls,
-            Path(cfg.work_dir.value) / "链接下载",
+            _default_download_dir(),
             transcribe_config=transcribe_config,
             expand_list=self.expand_list.isChecked(),
         )
@@ -172,7 +178,6 @@ class LinkSubtitleInterface(QWidget):
     def _on_video_ready(self, saved_path: str):
         self.download_count += 1
         self.output_dir = Path(saved_path).parent
-        self.open_folder.setEnabled(True)
         if self.worker is not None:
             self._show_counts(self.download_count)
 
@@ -247,5 +252,10 @@ class LinkSubtitleInterface(QWidget):
         QApplication.clipboard().setText("\n\n".join(blocks))
 
     def _open_folder(self):
-        if self.output_dir is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.output_dir)))
+        directory = self.output_dir or _default_download_dir()
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.status.setText(self.tr("无法打开下载目录：%1").replace("%1", str(exc)))
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory.resolve())))
