@@ -339,9 +339,9 @@
       void sendBackground({type: "vcl-video-navigated"}).catch(() => {});
       if (video) void loadLocalSubtitle(video);
     }
-    const anchor = page && (document.querySelector(page.site === "youtube"
-      ? "ytd-watch-flexy #player, ytd-watch-flexy #player-container-outer, ytd-player"
-      : "#playerWrap, #bilibili-player, .bpx-player-container") ?? document.querySelector("video"));
+    const anchor = page && (page.site === "bilibili"
+      ? document.querySelector(".video-info-container, #viewbox_report") ?? document.querySelector("#playerWrap")
+      : document.querySelector("ytd-watch-flexy #player, ytd-watch-flexy #player-container-outer, ytd-player"));
     if (anchor !== playerAnchor) {
       playerResize.disconnect();
       if (anchor) playerResize.observe(anchor);
@@ -353,15 +353,15 @@
     else root.remove();
   }
 
-  function playerHeaderPlacement(box) {
-    const title = document.querySelector(".video-info-container h1, #viewbox_report h1, h1.video-title");
+  function playerHeaderPlacement(info, box) {
+    const title = info.querySelector("h1");
     const titleBox = title?.getBoundingClientRect();
     if (!titleBox?.width || titleBox.left < box.left - 8) return null;
     const width = 256;
     const left = Math.floor(Math.min(box.right, innerWidth - 8)) - width;
-    const top = Math.max(72, Math.round(titleBox.top) - 2);
-    if (titleBox.right + 12 > left || top + 54 > box.top) return null;
-    const metadata = title.closest(".video-info-container, #viewbox_report")?.querySelector(".video-info-meta");
+    const top = Math.round(titleBox.top) - 2;
+    if (titleBox.right + 12 > left || top + 54 > box.bottom) return null;
+    const metadata = info.querySelector(".video-info-meta");
     if (metadata) {
       const range = document.createRange();
       const overlaps = rect => rect.width && rect.right > left - 8 && rect.left < left + width
@@ -382,19 +382,30 @@
     // Mount outside the site's player tree. Bilibili reconciles its initial markup after document_idle.
     if (root.parentNode !== document.body) document.body.append(root);
     const box = anchor?.getBoundingClientRect();
-    const anchored = Boolean(box?.width && box.height && box.left < innerWidth - 8
-      && box.right > 8 && anchor.tagName !== "VIDEO");
+    const anchored = Boolean(box?.width && box.height && box.left < innerWidth - 8 && box.right > 8);
     const width = anchored ? Math.min(280, Math.floor(box.left) - 16) : 0;
     const beside = width >= 250;
     let placement;
-    if (beside) placement = {left: Math.round(box.left) - width - 8, top: Math.max(72, Math.round(box.top)), width};
-    else if (anchored && box.top >= 72 && site === "bilibili") placement = playerHeaderPlacement(box);
-    else if (anchored && site === "youtube") {
+    if (anchored && site === "bilibili") {
+      const hasHeader = anchor.matches(".video-info-container, #viewbox_report");
+      const playerTop = hasHeader ? box.bottom : box.top;
+      if (beside) {
+        placement = {left: Math.round(box.left) - width - 8, top: Math.round(playerTop), width};
+      } else {
+        const left = Math.max(8, Math.round(box.left) + 8);
+        placement = (hasHeader && playerHeaderPlacement(anchor, box))
+          || {left, top: Math.round(playerTop) + 8, width: Math.min(256, innerWidth - left - 8)};
+      }
+    } else if (beside) {
+      placement = {left: Math.round(box.left) - width - 8, top: Math.round(box.top), width};
+    } else if (anchored && site === "youtube") {
       const left = Math.max(8, Math.round(box.left));
       placement = {left, top: Math.round(box.bottom) + 8, width: Math.min(256, innerWidth - left - 8, box.width)};
     }
-    root.hidden = Boolean(document.fullscreenElement) || (anchored && box.bottom <= 72);
-    root.classList.toggle("vcl-floating", !placement);
+    // Video controls scroll with their page anchor, including when the site docks the player.
+    root.hidden = Boolean(document.fullscreenElement) || Boolean(site && !placement)
+      || Boolean(placement && (placement.top + 32 <= 0 || placement.top >= innerHeight));
+    root.classList.toggle("vcl-floating", !site && !placement);
     if (placement) {
       root.style.left = `${placement.left}px`;
       root.style.top = `${placement.top}px`;
@@ -404,9 +415,11 @@
       root.style.removeProperty("top");
       root.style.removeProperty("width");
     }
-    if (more.open) fitPanel(menu);
-    if (retry.open) fitPanel(languages);
-    if (!modelCard.hidden) fitPanel(modelCard);
+    if (!root.hidden) {
+      if (more.open) fitPanel(menu);
+      if (retry.open) fitPanel(languages);
+      if (!modelCard.hidden) fitPanel(modelCard);
+    }
   }
 
   function fitPanel(panel) {
