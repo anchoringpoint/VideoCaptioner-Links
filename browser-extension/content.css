@@ -12,12 +12,12 @@
   display: grid;
   justify-items: start;
   gap: 6px;
-  position: relative;
+  position: fixed;
   z-index: 1000;
   width: fit-content;
   max-width: 100%;
   min-width: 0;
-  margin: 8px 0;
+  margin: 0;
   color: var(--vcl-text);
   text-align: start;
   font: 13px/1.4 system-ui, "Microsoft YaHei", sans-serif;
@@ -55,10 +55,6 @@ body[data-theme="dark"] #vcl-copy-control {
 #vcl-copy-control[hidden],
 #vcl-copy-control [hidden] { display: none !important; }
 
-#vcl-copy-control:is(.vcl-side, .vcl-floating) {
-  position: fixed;
-  margin: 0;
-}
 #vcl-copy-control.vcl-floating {
   left: 12px;
   bottom: 24px;

@@ -348,32 +348,61 @@
       playerAnchor = anchor;
     }
     if (page || (listPage && !more.hidden)) {
-      placeControls(anchor);
+      placeControls(anchor, page?.site);
     }
     else root.remove();
   }
 
-  function placeControls(anchor) {
+  function playerHeaderPlacement(box) {
+    const title = document.querySelector(".video-info-container h1, #viewbox_report h1, h1.video-title");
+    const titleBox = title?.getBoundingClientRect();
+    if (!titleBox?.width || titleBox.left < box.left - 8) return null;
+    const width = 256;
+    const left = Math.floor(Math.min(box.right, innerWidth - 8)) - width;
+    const top = Math.max(72, Math.round(titleBox.top) - 2);
+    if (titleBox.right + 12 > left || top + 54 > box.top) return null;
+    const metadata = title.closest(".video-info-container, #viewbox_report")?.querySelector(".video-info-meta");
+    if (metadata) {
+      const range = document.createRange();
+      const overlaps = rect => rect.width && rect.right > left - 8 && rect.left < left + width
+        && rect.top < top + 54 && rect.bottom > top;
+      const text = document.createTreeWalker(metadata, NodeFilter.SHOW_TEXT);
+      while (text.nextNode()) {
+        if (!text.currentNode.textContent.trim()) continue;
+        range.selectNodeContents(text.currentNode);
+        if (Array.from(range.getClientRects()).some(overlaps)) return null;
+      }
+      if (Array.from(metadata.querySelectorAll("img, svg, button")).some(node =>
+        overlaps(node.getBoundingClientRect()))) return null;
+    }
+    return {left, top, width};
+  }
+
+  function placeControls(anchor, site) {
+    // Mount outside the site's player tree. Bilibili reconciles its initial markup after document_idle.
+    if (root.parentNode !== document.body) document.body.append(root);
     const box = anchor?.getBoundingClientRect();
-    const anchored = Boolean(box?.width && box.height && anchor.tagName !== "VIDEO");
+    const anchored = Boolean(box?.width && box.height && box.left < innerWidth - 8
+      && box.right > 8 && anchor.tagName !== "VIDEO");
     const width = anchored ? Math.min(280, Math.floor(box.left) - 16) : 0;
     const beside = width >= 250;
-    root.hidden = Boolean(document.fullscreenElement) || (beside && box.bottom <= 72);
-    root.classList.toggle("vcl-side", beside);
-    root.classList.toggle("vcl-floating", !anchored);
-    if (beside) {
-      root.style.left = `${Math.round(box.left) - width - 8}px`;
-      root.style.top = `${Math.max(72, Math.round(box.top))}px`;
-      root.style.width = `${width}px`;
+    let placement;
+    if (beside) placement = {left: Math.round(box.left) - width - 8, top: Math.max(72, Math.round(box.top)), width};
+    else if (anchored && box.top >= 72 && site === "bilibili") placement = playerHeaderPlacement(box);
+    else if (anchored && site === "youtube") {
+      const left = Math.max(8, Math.round(box.left));
+      placement = {left, top: Math.round(box.bottom) + 8, width: Math.min(256, innerWidth - left - 8, box.width)};
+    }
+    root.hidden = Boolean(document.fullscreenElement) || (anchored && box.bottom <= 72);
+    root.classList.toggle("vcl-floating", !placement);
+    if (placement) {
+      root.style.left = `${placement.left}px`;
+      root.style.top = `${placement.top}px`;
+      root.style.width = `${placement.width}px`;
     } else {
       root.style.removeProperty("left");
       root.style.removeProperty("top");
       root.style.removeProperty("width");
-    }
-    if (anchored && !beside) {
-      if (anchor.nextElementSibling !== root) anchor.after(root);
-    } else if (root.parentNode !== document.body) {
-      document.body.append(root);
     }
     if (more.open) fitPanel(menu);
     if (retry.open) fitPanel(languages);
