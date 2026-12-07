@@ -5,6 +5,7 @@ import {idleRelease} from "./idle-release.js";
 const INFERENCE_STEP_TIMEOUT_MS = 120_000;
 const MAX_AUDIO_DOWNLOAD_BYTES = 192 * 1024 * 1024;
 const AUDIO_TOO_LARGE = "音轨超过扩展的 192 MB 下载上限。可复制原视频链接，用桌面版转录。";
+const QUIET_REST_RATIO = 2;
 let active;
 let paused;
 let worker;
@@ -87,6 +88,23 @@ function pauseAtBoundary(job) {
       resolve();
     };
     void chrome.runtime.sendMessage({type: "vcl-offscreen-paused"}).catch(() => {});
+  });
+}
+
+function waitForIdleWindow(job, milliseconds) {
+  const {signal} = job.controller;
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const finish = () => {
+      clearTimeout(timer);
+      delete job.endCooling;
+      signal.removeEventListener("abort", finish);
+      if (signal.aborted) reject(signal.reason);
+      else resolve();
+    };
+    const timer = setTimeout(finish, milliseconds);
+    job.endCooling = finish;
+    signal.addEventListener("abort", finish, {once: true});
   });
 }
 
@@ -197,27 +215,27 @@ function infer(worker, samples, job, onStep) {
       else resolve(result);
     };
     const abort = () => end(undefined, signal.reason);
-    const restartTimer = (restMs = 0) => {
+    const restartTimer = () => {
       clearTimeout(timer);
       timer = setTimeout(() => end(undefined, new DOMException("单段转录超时。", "TimeoutError")),
-        INFERENCE_STEP_TIMEOUT_MS + restMs);
+        INFERENCE_STEP_TIMEOUT_MS);
     };
     restartTimer();
     signal.addEventListener("abort", abort, {once: true});
     worker.onmessage = ({data}) => {
       if (data.step) {
-        restartTimer(data.step === "cooling" ? data.waitMs : 0);
+        restartTimer();
         onStep(data.step);
       } else if (data.error) {
         end(undefined, new Error(data.error, {cause: data.loading ? "model" : undefined}));
       } else {
-        end(data.result);
+        end({...data.result, inferenceMs: data.inferenceMs});
       }
     };
     worker.onerror = event => end(undefined, new Error(event.message || "本地识别进程异常。", {cause: "model"}));
     try {
       const clip = samples.slice();
-      worker.postMessage({samples: clip, language: job.language, lowUsage: job.lowUsage}, [clip.buffer]);
+      worker.postMessage({samples: clip, language: job.language}, [clip.buffer]);
     } catch (error) {
       end(undefined, error);
     }
@@ -251,10 +269,12 @@ async function recognize(job, samples, saved) {
   let covered = partialSegments.at(-1)?.end ?? 0;
   let measuredSamples = 0;
   let measuredMs = 0;
+  let nextWindowAt = 0;
 
   function update(step = "recognizing", checkpointed = false) {
     if (job.local && !checkpointed) return;
-    const timing = vclLocalProgress(measuredMs, measuredSamples, samples.length - covered, SAMPLE_RATE);
+    const pacedMs = measuredMs * (job.lowUsage ? 1 + QUIET_REST_RATIO : 1);
+    const timing = vclLocalProgress(pacedMs, measuredSamples, samples.length - covered, SAMPLE_RATE);
     void report(job, {phase: "processing", step, completed: partialSegments.length,
       total: partialSegments.length + pendingSegments.length, resumed, degraded, ...timing});
   }
@@ -274,10 +294,20 @@ async function recognize(job, samples, saved) {
     const clip = samples.subarray(start, end);
     let result = {text: ""};
     if (hasSpeechInput(clip)) {
-      const startedAt = performance.now();
+      const waitMs = Math.ceil(nextWindowAt - performance.now());
+      if (job.lowUsage && waitMs > 0) {
+        update("cooling");
+        await waitForIdleWindow(job, waitMs);
+        await pauseAtBoundary(job);
+      }
       try {
         worker ??= new Worker("inference-worker.js", {type: "module"});
         result = await infer(worker, clip, job, update);
+        if (result.inferenceMs > 0) {
+          measuredMs += result.inferenceMs;
+          measuredSamples += end - start;
+          nextWindowAt = performance.now() + QUIET_REST_RATIO * result.inferenceMs;
+        }
       } catch (error) {
         stopWorker();
         signal.throwIfAborted();
@@ -285,8 +315,6 @@ async function recognize(job, samples, saved) {
         console.warn("VideoCaptioner transcription window:", error);
         result = {text: "", degraded: true};
       }
-      measuredMs += performance.now() - startedAt;
-      measuredSamples += end - start;
     }
     partialSegments.push({start, end, text: result.text, ...(result.degraded ? {degraded: true} : {})});
     if (result.language && !draft.language) draft.language = result.language;
@@ -357,6 +385,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   } else if (message.type === "defer-close") {
     scheduleIdle();
     reply(Boolean(worker) || modelPreparations > 0);
+  } else if (message.type === "set-background-mode") {
+    for (const job of [active, paused]) {
+      if (!job?.queued) continue;
+      job.lowUsage = message.lowUsage;
+      if (!job.lowUsage) job.endCooling?.();
+    }
+    reply(true);
   } else if (message.type === "status" || message.type === "paused") {
     const job = message.type === "status" ? active : paused;
     if (job) {
@@ -380,6 +415,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     reply(true);
   } else if (message.type === "pause" && active?.id === message.id && active.queued && !paused) {
     active.pauseRequested = true;
+    active.endCooling?.();
     reply(true);
   } else if (message.type === "resume" && !active && paused?.id === message.id) {
     active = paused;

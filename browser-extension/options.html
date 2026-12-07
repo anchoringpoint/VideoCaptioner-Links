@@ -122,7 +122,7 @@
         <div class="field">
           <div>
             <label for="background-mode">后台转录模式</label>
-            <p id="background-mode-hint" class="hint">低占用会在识别间歇让出算力。优先速度会缩短等待。</p>
+            <p id="background-mode-hint" class="hint">低占用会在识别间歇让出算力。切到优先速度会跳过等待，当前任务从已有进度继续。</p>
           </div>
           <select id="background-mode" disabled aria-describedby="background-mode-hint">
             <option value="quiet">低占用（默认）</option>

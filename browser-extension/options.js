@@ -229,7 +229,7 @@ automatic.addEventListener("change", async () => {
 backgroundMode.addEventListener("change", async () => {
   try {
     await chrome.storage.local.set({backgroundTranscriptionMode: backgroundMode.value});
-    feedback(modeStatus, "后台转录模式已保存，下一个任务生效。");
+    feedback(modeStatus, "已保存，当前后台任务会采用所选模式。");
   } catch {
     backgroundMode.value = savedMode;
     feedback(modeStatus, "设置保存失败，请重试。", "error");

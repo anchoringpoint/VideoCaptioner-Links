@@ -811,6 +811,14 @@
     void prepare.then(startWatching, startWatching).catch(() => {});
   });
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.backgroundTranscriptionMode) {
+      void serialQueue(async () => {
+        if (await hasJobPage()) {
+          const {backgroundTranscriptionMode} = await chrome.storage.local.get("backgroundTranscriptionMode");
+          await jobPage("set-background-mode", {lowUsage: backgroundTranscriptionMode !== "fast"});
+        }
+      }).catch(() => {});
+    }
     if (area === "local" && (changes.watchLaterAuto || changes.transcriptionLanguage)) {
       void startWatching().catch(() => {});
     }

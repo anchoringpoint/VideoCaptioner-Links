@@ -129,7 +129,10 @@ function showQueue(snapshot) {
     } else {
       progress.removeAttribute("value");
     }
-    message.textContent = `${step}${detail}`;
+    const eta = state?.remainingSeconds > 0
+      ? (state.remainingSeconds >= 60 ? ` · 约剩 ${Math.ceil(state.remainingSeconds / 60)} 分钟` : ` · 约剩 ${state.remainingSeconds} 秒`)
+      : "";
+    message.textContent = `${step}${detail}${eta}`;
     if (running.url) {
       runningTitle.textContent = running.title || running.url;
       runningTitle.href = running.url;
@@ -238,7 +241,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.subtitleCacheChangedAt || changes.transcriptionLanguage || changes.watchLaterQueue) {
       captionCache = undefined;
       void refresh();
-    } else if (changes.watchLaterSync || changes.watchLaterAuto || changes.localTranscriptionChangedAt) void refresh();
+    } else if (changes.watchLaterSync || changes.watchLaterAuto || changes.localTranscriptionChangedAt
+      || changes.backgroundTranscriptionMode) void refresh();
   } else if (area === "session" && changes.automaticModelDownload) void refreshModel();
 });
 
