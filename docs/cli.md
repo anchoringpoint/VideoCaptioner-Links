@@ -2,8 +2,19 @@
 
 ## 安装
 
+使用本仓库的版本，克隆源码并用 uv 运行 CLI。
+
 ```bash
-pip install videocaptioner          # CLI + GUI 桌面版
+git clone https://github.com/anchoringpoint/VideoCaptioner-Links.git
+cd VideoCaptioner-Links
+uv sync
+uv run videocaptioner --help
+```
+
+下方命令示例可用 `uv run videocaptioner` 执行。也可以通过 PyPI 安装上游 VideoCaptioner：
+
+```bash
+pip install videocaptioner
 ```
 
 免费功能（转录、必应/谷歌翻译）无需任何配置，安装后直接使用。
