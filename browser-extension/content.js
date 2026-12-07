@@ -12,6 +12,20 @@
   copyLink.textContent = "复制原视频链接";
   copyLink.className = "vcl-link";
   copyLink.hidden = true;
+  const retry = document.createElement("details");
+  retry.className = "vcl-retry";
+  retry.hidden = true;
+  const retrySummary = document.createElement("summary");
+  retrySummary.textContent = "重新转录";
+  const retryLanguage = document.createElement("select");
+  retryLanguage.setAttribute("aria-label", "重新转录的音轨语言");
+  for (const [value, label] of [["zh", "中文"], ["ja", "日语"], ["en", "英语"]]) {
+    retryLanguage.add(new Option(label, value));
+  }
+  const retryStart = document.createElement("button");
+  retryStart.type = "button";
+  retryStart.textContent = "开始转录";
+  retry.append(retrySummary, retryLanguage, retryStart);
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "vcl-link";
@@ -24,7 +38,7 @@
   progress.hidden = true;
   const metrics = document.createElement("span");
   metrics.className = "vcl-metrics";
-  root.append(copy, copyLink, cancel, progress, status, metrics);
+  root.append(copy, copyLink, retry, cancel, progress, status, metrics);
 
   let displayedKey = "";
   let watchLaterSelection;
@@ -32,7 +46,6 @@
   let offerTranscription = false;
   let jobPhase;
   let recordedSubtitle;
-  let resultWarning;
   let scheduled = false;
   let playerAnchor;
   const playerResize = new ResizeObserver(scheduleRefresh);
@@ -80,6 +93,9 @@
     const fallback = video.watchLater ? {} : currentMetadata();
     recordedSubtitle = {
       key: video.key,
+      source: result.source,
+      language: result.transcriptionLanguage ?? result.source,
+      warning: subtitleWarning(result),
       text: formatVideo({
         title: result.title ?? fallback.title, description: result.description ?? fallback.description,
         transcript: result.transcript,
@@ -87,12 +103,17 @@
     };
   }
 
+  function updateRetry() {
+    retry.hidden = copy.disabled || !recordedSubtitle || recordedSubtitle.source === "site";
+    if (retry.hidden) retry.open = false;
+  }
+
   async function copyRecorded(video) {
     const record = recordedSubtitle;
     if (record?.key !== video.key) return;
     try {
       if (!await copySubtitleText(record.text, video.key) || currentVideo()?.key !== video.key) return;
-      status.textContent = resultWarning ? `已复制部分字幕。 ${resultWarning}` : "已复制，可粘贴到 AI Chat。";
+      status.textContent = record.warning ? `已复制部分字幕。 ${record.warning}` : "已复制，可粘贴到 AI Chat。";
     } catch {
       if (currentVideo()?.key === video.key) status.textContent = "请让视频标签页保持在前台，然后重试。";
     }
@@ -109,17 +130,14 @@
     if (result && !result.error) {
       if (result.saved) {
         if (jobPhase === "queued") showJob({phase: "ready", ...result.saved});
-        else {
-          rememberSubtitle(result.saved, video);
-          resultWarning = subtitleWarning(result.saved);
-        }
+        else rememberSubtitle(result.saved, video);
       } else if (invalidate && recordedSubtitle) {
         recordedSubtitle = undefined;
-        resultWarning = undefined;
         status.textContent = "";
       } else if (jobPhase === "queued" && !result.queued) {
         showJob({phase: "error", message: "后台任务未完成，可重试或在扩展选项查看详情。"});
       }
+      updateRetry();
     }
   }
 
@@ -139,7 +157,7 @@
       cancel.hidden = true;
       jobPhase = undefined;
       recordedSubtitle = undefined;
-      resultWarning = undefined;
+      updateRetry();
       status.textContent = watchLaterSelection ? "正在切换视频，地址更新后可复制字幕。" : "";
       metrics.textContent = "";
       progress.hidden = true;
@@ -332,14 +350,15 @@
     copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
     cancel.hidden = !foreground && !["checking", "priority"].includes(jobPhase);
     copyLink.hidden = !currentVideo()?.watchLater && !offerTranscription && !["error", "canceled"].includes(jobPhase);
-    resultWarning = subtitleWarning(message);
+    const warning = subtitleWarning(message);
+    updateRetry();
     const text = {
       checking: "正在检查本机缓存和站内字幕…",
       priority: "已优先安排，等待转录开始…",
       resolving: "优先处理当前视频，正在查找音轨…",
       downloading: "优先转录 · 正在下载音轨…",
       queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
-      ready: resultWarning ? `${resultWarning} 已识别的字幕仍可复制。`
+      ready: warning ? `${warning} 已识别的字幕仍可复制。`
         : message.storageWarning || "字幕已就绪，可点击复制。",
       canceled: message.message || "已取消本次请求。",
       error: message.message,
@@ -368,13 +387,13 @@
     const video = currentVideo();
     const syncChanged = changes.watchLaterSync
       && changes.watchLaterSync.oldValue?.ok !== changes.watchLaterSync.newValue?.ok;
-    if (video && changes.subtitleCacheChangedAt) void loadLocalSubtitle(video, true);
+    if (video && (changes.subtitleCacheChangedAt || changes.transcriptionLanguage)) void loadLocalSubtitle(video, true);
     else if (video?.site === "bilibili" && (changes.watchLaterQueue || changes.watchLaterAuto || syncChanged)) {
       void loadLocalSubtitle(video);
     }
   });
 
-  async function startTranscription(video, copySaved = false) {
+  async function startTranscription(video, copySaved = false, language) {
     const request = new AbortController();
     activeRequest = request;
     offerTranscription = true;
@@ -383,7 +402,7 @@
     let timer;
     try {
       result = await Promise.race([
-        sendBackground({type: "vcl-transcribe", url: video.url}),
+        sendBackground({type: "vcl-transcribe", url: video.url, language}),
         new Promise(resolve => {
           timer = setTimeout(() => resolve({error: "读取字幕超时，可重试。"}), BACKGROUND_REPLY_TIMEOUT_MS);
         }),
@@ -412,6 +431,16 @@
       showJob({phase: "error", message: result?.error ?? "扩展后台没有返回结果，请刷新当前视频页后重试。"});
     }
   }
+
+  retrySummary.addEventListener("click", () => {
+    if (!retry.open) retryLanguage.value = ["zh", "ja", "en"].includes(recordedSubtitle?.language)
+      ? recordedSubtitle.language : currentVideo()?.site === "youtube" ? "en" : "zh";
+  });
+  retryStart.addEventListener("click", event => {
+    const video = currentVideo();
+    if (!event.isTrusted || !video || retry.hidden || recordedSubtitle?.key !== video.key) return;
+    void startTranscription(video, false, retryLanguage.value);
+  });
 
   cancel.addEventListener("click", () => {
     const url = currentVideo()?.url;

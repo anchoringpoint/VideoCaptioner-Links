@@ -44,18 +44,21 @@ function saveSubtitleDraft(key, draft) {
     transaction => transaction.objectStore("drafts").put({...draft, savedAt}, key));
 }
 
-async function readSavedSubtitle(url, language) {
-  const siteSubtitle = await subtitleStore("readonly", store => store.get(`site:${url}`));
-  return siteSubtitle ?? subtitleStore("readonly", store => store.get(`${language}:${url}`));
+function readSavedSubtitle(url, language) {
+  return subtitleStore("readonly", store => {
+    const requests = ["site", "manual", language].map(source => store.get(`${source}:${url}`));
+    return {get result() { return requests.find(request => request.result)?.result; }};
+  });
 }
 
 function saveSubtitle(urls, source, result, draftKey) {
-  const {title, description, transcript, degradedSegments} = result;
+  const {title, description, transcript, degradedSegments, transcriptionLanguage} = result;
   const savedAt = Date.now();
   return subtitleTransaction(draftKey ? ["subtitles", "drafts"] : ["subtitles"], "readwrite", transaction => {
     const store = transaction.objectStore("subtitles");
     for (const url of urls) {
-      store.put({title, description, transcript, degradedSegments, source, savedAt, urls}, `${source}:${url}`);
+      store.put({title, description, transcript, degradedSegments, transcriptionLanguage, source, savedAt, urls},
+        `${source}:${url}`);
     }
     if (draftKey) transaction.objectStore("drafts").delete(draftKey);
   });

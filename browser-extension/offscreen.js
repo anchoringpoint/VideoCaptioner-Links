@@ -295,12 +295,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === "status" || message.type === "paused") {
     const job = message.type === "status" ? active : paused;
     if (job) {
-      const {id, tabId, url, queued, state, cacheKeys, language, draftKey} = job;
-      reply({id, tabId, url, queued, state, cacheKeys, language, draftKey});
+      const {id, tabId, url, queued, state, cacheKeys, language, source, draftKey} = job;
+      reply({id, tabId, url, queued, state, cacheKeys, language, source, draftKey});
     } else reply(null);
   } else if (message.type === "start" && !active) {
-    const {id, tabId, url, media, language, cacheKeys, draftKey, queued, lowUsage} = message;
-    active = {id, tabId, url, media, language, cacheKeys, draftKey, queued, lowUsage, controller: new AbortController()};
+    const {id, tabId, url, media, language, source, cacheKeys, draftKey, queued, lowUsage} = message;
+    active = {id, tabId, url, media, language, source, cacheKeys, draftKey, queued, lowUsage,
+      controller: new AbortController()};
     void run(active);
     reply(true);
   } else if (active && active.id === message.id && ["cancel", "release"].includes(message.type)) {

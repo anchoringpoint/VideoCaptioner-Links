@@ -8,6 +8,7 @@
   const PARTIAL_TRANSCRIPTION_MESSAGE = "部分片段识别失败或出现重复，请重试以获取完整字幕。";
   const SUBTITLE_LOOKUP_TIMEOUT_MS = 25_000;
   const WATCH_LATER_OPEN_SYNC_MS = 15_000;
+  const supportedLanguages = ["zh", "en", "ja"];
   const subtitleLookups = new Map();
   let lastWatchLaterOpenSync = -Infinity;
   let starting;
@@ -119,11 +120,11 @@
 
   async function languageFor(video) {
     const {transcriptionLanguage} = await chrome.storage.local.get("transcriptionLanguage").catch(() => ({}));
-    return ["zh", "en"].includes(transcriptionLanguage)
+    return supportedLanguages.includes(transcriptionLanguage)
       ? transcriptionLanguage : video.site === "bilibili" ? "zh" : "en";
   }
 
-  async function start(tabId, video, queued, checkedPart) {
+  async function start(tabId, video, queued, checkedPart, requestedLanguage) {
     if (starting) return {busy: true};
     const task = {id: queued?.id ?? crypto.randomUUID(), tabId, url: video.url, canceled: false};
     starting = task;
@@ -131,13 +132,14 @@
       await closing;
       if (await jobStatus()) return {busy: true};
       await showState(tabId, video.url, {phase: "resolving"});
-      const language = await languageFor(video);
+      const language = requestedLanguage ?? await languageFor(video);
       const cached = queued && await readSavedSubtitle(video.url, language);
       if (cached) return {ready: true, source: cached.source, degradedSegments: cached.degradedSegments};
       const part = checkedPart ?? (video.site === "bilibili" ? await bilibiliPart(new URL(video.url)) : null);
       const cacheKeys = part?.cacheKeys ?? [video.url];
       const canonicalUrl = cacheKeys.find(url => url.includes("/video/BV")) ?? cacheKeys[0];
-      const draftKey = `${language}:${part?.cid ?? ""}:${canonicalUrl}`;
+      const source = requestedLanguage ? "manual" : language;
+      const draftKey = `${requestedLanguage ? "manual:" : ""}${language}:${part?.cid ?? ""}:${canonicalUrl}`;
       if (part && !checkedPart) {
         const subtitles = await readBilibiliSubtitles(part);
         if (subtitles) {
@@ -160,7 +162,7 @@
       if (video.site === "bilibili") await audioReferer(media.urls);
       if (task.canceled) return {canceled: true};
       const response = await jobPage("start", {
-        id: task.id, tabId, url: video.url, media, language, cacheKeys, queued: Boolean(queued),
+        id: task.id, tabId, url: video.url, media, language, source, cacheKeys, queued: Boolean(queued),
         lowUsage, draftKey,
       });
       if (response !== true) throw new Error("无法启动本地转录，请稍后重试。");
@@ -234,12 +236,14 @@
 
   async function finish(job, queue) {
     let state = job.state;
+    const source = job.source ?? job.language;
     const task = job.queued ? queue.find(item => item.id === job.id && item.status === "running")
       : state.phase === "ready" && queue.find(item => job.cacheKeys.includes(item.url));
     if (task || !job.queued) {
       if (state.phase === "ready") {
         try {
-          await saveSubtitle(job.cacheKeys, job.language, state, job.draftKey);
+          state = {...state, source, transcriptionLanguage: job.language};
+          await saveSubtitle(job.cacheKeys, source, state, job.draftKey);
         } catch (error) {
           console.warn("VideoCaptioner subtitle cache:", error);
           state = {...state, storageWarning: "字幕未能保存到本机，可重试。"};
@@ -251,7 +255,7 @@
             || "后台转录失败，请重试。");
         } else {
           updateTask(task, "ready");
-          task.source = job.language;
+          task.source = source;
           task.degradedSegments = state.degradedSegments;
         }
         await saveQueue(queue);
@@ -274,19 +278,19 @@
   async function runPriority(requests, paused) {
     while (requests.length) {
       const request = requests[0];
-      const {tabId, part} = request;
+      const {tabId, part, language} = request;
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       const video = vclVideoPage(tab?.url);
       let running = false;
       if (video && isSameVideo(video, request)) {
         const {saved} = await subtitleStatus(video);
-        if (saved) {
+        if (saved && (!language || saved.source === "site")) {
           await showState(tabId, video.url, {phase: "ready", ...saved});
-        } else if (paused && isSameVideo(paused, request)) {
+        } else if (!language && paused && isSameVideo(paused, request)) {
           running = await jobPage("resume", {id: paused.id});
           if (running) await showState(tabId, video.url, {phase: "queued", running: true});
         } else {
-          const result = await start(tabId, video, undefined, part);
+          const result = await start(tabId, video, undefined, part, language);
           if (result.busy) return true;
           if (result.error) await showState(tabId, video.url, {phase: "error", message: result.error});
           running = result.ok;
@@ -310,7 +314,7 @@
       }
       const requests = await readPriorities();
       if (starting || active) {
-        if (active?.queued && requests.length && !isSameVideo(active, requests[0])) {
+        if (active?.queued && requests.length && (requests[0].language || !isSameVideo(active, requests[0]))) {
           await jobPage("pause", {id: active.id});
         }
         return;
@@ -377,10 +381,10 @@
       || (watchLaterAuto !== false && watchLaterSync?.ok)) ? task.status : undefined};
   }
 
-  async function lookupSubtitle(tabId, video, signal) {
+  async function lookupSubtitle(tabId, video, signal, language) {
     let status = await subtitleStatus(video);
     signal.throwIfAborted();
-    if (status.saved) return status;
+    if (status.saved && (!language || status.saved.source === "site")) return status;
     let part;
     if (video.site === "bilibili") {
       part = await bilibiliPart(new URL(video.url), signal);
@@ -392,7 +396,7 @@
         return {saved: {...subtitles, source: "site"}};
       }
       status = await subtitleStatus(video);
-      if (status.saved) return status;
+      if (status.saved && (!language || status.saved.source === "site")) return status;
     }
     const result = await serialQueue(async () => {
       signal.throwIfAborted();
@@ -401,9 +405,9 @@
       if (!current || !isSameVideo(current, {video, part})) return {canceled: true};
       const active = await jobStatus();
       signal.throwIfAborted();
-      if (active?.queued && isSameVideo(active, {video, part})) return {queued: "running"};
+      if (!language && active?.queued && isSameVideo(active, {video, part})) return {queued: "running"};
       const requests = (await readPriorities()).filter(request => request.tabId !== tabId);
-      requests.push({tabId, video, part});
+      requests.push({tabId, video, part, language});
       await ensureQueueAlarm();
       signal.throwIfAborted();
       await savePriorities(requests);
@@ -417,7 +421,7 @@
     return result;
   }
 
-  async function requestSubtitle(tabId, video) {
+  async function requestSubtitle(tabId, video, language) {
     subtitleLookups.get(tabId)?.controller.abort();
     const controller = new AbortController();
     const lookup = {url: video.url, controller};
@@ -431,7 +435,7 @@
       }, {once: true});
     });
     try {
-      return await Promise.race([lookupSubtitle(tabId, video, controller.signal), interrupted]);
+      return await Promise.race([lookupSubtitle(tabId, video, controller.signal, language), interrupted]);
     } catch (error) {
       if (error.name === "TimeoutError") return {error: "读取字幕超时，请重试。"};
       if (controller.signal.aborted) return {canceled: true};
@@ -540,8 +544,8 @@
           const language = await languageFor({site: "bilibili"});
           for (const entry of items) {
             const previous = entry.urls.map(url => known.get(url)).find(Boolean);
-            const source = entry.urls.some(url => keys.has(`site:${url}`)) ? "site"
-              : entry.urls.some(url => keys.has(`${language}:${url}`)) ? language : undefined;
+            const source = ["site", "manual", language].find(candidate =>
+              entry.urls.some(url => keys.has(`${candidate}:${url}`)));
             if (!previous) {
               const item = queueItem(entry, true);
               if (source) {
@@ -673,7 +677,12 @@
       return {canceled: true, message: "播放页正在切换，请在当前视频重新点击。"};
     }
     if (message.type === "vcl-subtitle-status") return subtitleStatus(video);
-    if (message.type === "vcl-transcribe") return requestSubtitle(tabId, video);
+    if (message.type === "vcl-transcribe") {
+      if (message.language !== undefined && !supportedLanguages.includes(message.language)) {
+        return {error: "请选择中文、日语或英语。"};
+      }
+      return requestSubtitle(tabId, video, message.language);
+    }
     return cancel(tabId, video.url);
   }
 

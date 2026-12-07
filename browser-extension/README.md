@@ -1,6 +1,6 @@
 # VideoCaptioner Links 浏览器扩展
 
-[下载 Chrome / Edge 扩展 v0.5.17](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.17) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
+[下载 Chrome / Edge 扩展 v0.5.18](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/chrome-v0.5.18) · [Windows ZIP 更新工具](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.10/VideoCaptioner-Links-Update-Windows.exe) · [GitHub 项目与源码](https://github.com/anchoringpoint/VideoCaptioner-Links)
 
 扩展使用紫底白色「V」图标。原来的灰底「V」由浏览器根据扩展名生成。[新版 PNG](icon-v-128.png) · [灰底原版 PNG](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/chrome-v0.5.17/VideoCaptioner-Links-Classic-V.png) · [Chromium 实现](https://chromium.googlesource.com/chromium/src/+/HEAD/extensions/browser/extension_icon_placeholder.cc)
 
@@ -36,7 +36,7 @@ VideoCaptioner Links 基于 Weifeng 的 [VideoCaptioner](https://github.com/WEIF
 
 1. 点击「复制字幕给 AI」。确认没有站内字幕时，扩展会优先转录当前视频，播放页会显示提示。正在转录的后台任务会在安全的分段处暂停，之后接着处理。
 2. 页面显示分段识别进度，并在识别一段后估算剩余时间。完成后再次点击「复制字幕给 AI」。等待时可以暂停视频，也可以切换到其他标签页。
-3. B 站默认中文，YouTube 默认英语。可以在扩展「选项」中切换语言。
+3. B 站默认中文，YouTube 默认英语。可以在扩展「选项」中选择中文、日语或英语。已有本地转录的播放页可点「重新转录」，为当前视频单独选择音轨语言。
 
 需要桌面版 Chrome 116 或同等 Chromium 版本。扩展会转录整个音轨，B 站分 P 视频处理当前分 P。从播放页直接开始的任务会在切换视频或关闭播放页时取消。模型和临时音轨留在本机。单条音轨超过 192 MiB 时，可复制原视频链接到桌面版转录。
 
@@ -88,7 +88,7 @@ python scripts/build_browser_extension.py
 
 - YouTube 使用播放页的官方「显示文字稿」功能。结果以页面当前文字稿语言为准。
 - B 站读取当前分 P 的字幕轨。部分视频的字幕需要先登录 B 站。
-- 浏览器内转录使用本地 Whisper Base，提供中文和英语选项。
+- 浏览器内转录使用本地 Whisper Base，提供中文、日语和英语选项。
 
 扩展在这两个网站的播放页显示复制按钮。字幕和简介由用户粘贴到自己的 AI 聊天工具。
 

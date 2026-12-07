@@ -133,7 +133,7 @@ try {
     "transcriptionLanguage", "watchLaterAuto", "backgroundTranscriptionMode", "aiAnswerLanguage",
   ]);
   const {transcriptionLanguage, watchLaterAuto, backgroundTranscriptionMode} = settings;
-  if (["zh", "en"].includes(transcriptionLanguage)) language.value = transcriptionLanguage;
+  if (["zh", "en", "ja"].includes(transcriptionLanguage)) language.value = transcriptionLanguage;
   if (initialAutomaticRevision === automaticRevision) showSavedAutomatic(watchLaterAuto);
   if (initialAnswerLanguageRevision === answerLanguageRevision) showAiAnswerLanguage(settings.aiAnswerLanguage);
   backgroundMode.value = backgroundTranscriptionMode === "fast" ? "fast" : "quiet";

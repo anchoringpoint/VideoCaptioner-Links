@@ -67,6 +67,23 @@
   background: #d8ecdf;
 }
 
+#vcl-copy-control .vcl-retry {
+  padding: 4px 8px;
+  border: 1px solid #a0c4ae;
+  border-radius: 9px;
+  background: #f0f6f2;
+  color: #153b28;
+}
+
+#vcl-copy-control .vcl-retry summary { cursor: pointer; text-align: center; }
+#vcl-copy-control .vcl-retry select,
+#vcl-copy-control .vcl-retry button {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  font: inherit;
+}
+
 #vcl-copy-control progress {
   width: 84px;
   max-width: 100%;
