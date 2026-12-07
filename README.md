@@ -40,7 +40,7 @@ YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会
 
 Windows 桌面版和 CLI 都可以独立使用。
 
-- **Windows 桌面版**适合在图形界面批量处理链接、播放列表和分 P，下载完整视频，或提取字幕、优化翻译并合成到视频。[下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) · [使用指南](docs/guide/desktop.md)
+- **Windows 桌面版**适合快速下载完整视频或尽快拿到字幕。可在图形界面批量处理链接、播放列表和分 P。默认使用必剪在线转录中英文音频，网络良好时可更快拿到字幕，也支持字幕优化、翻译和视频合成。[下载 Windows x64 EXE](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/download/v1.5.3/VideoCaptioner-Windows-x64.exe) · [桌面版发布页](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/tag/v1.5.3) · [使用指南](docs/guide/desktop.md)
 - **CLI** 适合在终端或脚本中自动化转录、翻译、合成字幕和配音。[CLI 安装与命令](docs/cli.md) · [上游 PyPI 包](https://pypi.org/project/videocaptioner/)
 
 ## 源码与文档
