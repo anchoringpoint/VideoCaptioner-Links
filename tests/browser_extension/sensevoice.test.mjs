@@ -5,7 +5,7 @@ import {runInNewContext} from "node:vm";
 import {idleRelease, ENGINE_IDLE_MS} from "../../browser-extension/idle-release.js";
 import {cleanSenseVoiceResult} from "../../browser-extension/sensevoice-result.js";
 import {
-  deleteModel, downloadModel, importModel, MODEL_FILES, MODEL_VERSION, modelStatus, openModel,
+  deleteModel, downloadModel, ensureModel, importModel, MODEL_FILES, MODEL_VERSION, modelStatus, openModel,
 } from "../../browser-extension/model-manager.js";
 
 test("SenseVoice removes control tags and extracts the spoken language", () => {
@@ -16,10 +16,9 @@ test("SenseVoice removes control tags and extracts the spoken language", () => {
   assert.deepEqual(cleanSenseVoiceResult({text: "<|nospeech|>"}), {text: "", language: undefined});
 });
 
-test("missing model pauses only local work and wakes those jobs on install", () => {
+test("upgrades resume legacy tasks that were waiting for manual model installation", () => {
   const scope = runInNewContext(readFileSync(new URL("../../browser-extension/model-queue.js", import.meta.url), "utf8")
     + "\n({modelQueueStatus, wakeModelTasks})");
-  assert.equal(scope.modelQueueStatus({modelRequired: true, error: "install"}), "model-required");
   assert.equal(scope.modelQueueStatus({ready: true, source: "site"}), "ready");
   const queue = [{status: "model-required"}, {status: "ready"}, {status: "error"}];
   assert.equal(scope.wakeModelTasks(queue, (job, status) => { job.status = status; }), true);
@@ -93,4 +92,14 @@ test("model import uses versioned storage and preserves installed files on failu
   assert.equal(cache.size, 3);
   await deleteModel();
   assert.equal((await modelStatus()).state, "missing");
+  const sources = [];
+  globalThis.fetch = async url => {
+    sources.push(new URL(url).hostname);
+    return sources.length === 1 ? new Response(null, {status: 503}) : new Response("abc");
+  };
+  const signal = new AbortController().signal;
+  assert.equal(await ensureModel(signal, () => {}, () => {}), true);
+  assert.deepEqual(sources, ["huggingface.co", "hf-mirror.com", "hf-mirror.com"]);
+  assert.equal(await ensureModel(signal, () => {}, () => assert.fail("Cached model was downloaded again")), false);
+  assert.equal(sources.length, 3);
 });

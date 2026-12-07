@@ -31,11 +31,6 @@
   cancel.className = "vcl-link";
   cancel.textContent = "取消转录";
   cancel.hidden = true;
-  const modelSetup = document.createElement("button");
-  modelSetup.type = "button";
-  modelSetup.className = "vcl-link";
-  modelSetup.textContent = "安装语音模型";
-  modelSetup.hidden = true;
   const status = document.createElement("span");
   status.setAttribute("role", "status");
   const progress = document.createElement("progress");
@@ -43,7 +38,7 @@
   progress.hidden = true;
   const metrics = document.createElement("span");
   metrics.className = "vcl-metrics";
-  root.append(copy, copyLink, retry, cancel, modelSetup, progress, status, metrics);
+  root.append(copy, copyLink, retry, cancel, progress, status, metrics);
 
   let displayedKey = "";
   let watchLaterSelection;
@@ -160,7 +155,6 @@
       copy.textContent = LABEL;
       copyLink.hidden = !page?.watchLater;
       cancel.hidden = true;
-      modelSetup.hidden = true;
       jobPhase = undefined;
       recordedSubtitle = undefined;
       updateRetry();
@@ -355,7 +349,6 @@
     copy.disabled = foreground || ["checking", "priority", "queued"].includes(jobPhase);
     copy.textContent = jobPhase === "checking" ? "正在读取字幕…" : LABEL;
     cancel.hidden = !foreground && !["checking", "priority"].includes(jobPhase);
-    modelSetup.hidden = jobPhase !== "model-required";
     copyLink.hidden = !currentVideo()?.watchLater && !offerTranscription && !["error", "canceled"].includes(jobPhase);
     const warning = subtitleWarning(message);
     updateRetry();
@@ -363,13 +356,12 @@
       checking: "正在检查本机缓存和站内字幕…",
       priority: "已优先安排，等待转录开始…",
       resolving: "优先处理当前视频，正在查找音轨…",
-      downloading: "优先转录 · 正在下载音轨…",
+      downloading: message.step === "model" ? "首次转录 · 正在下载语音模型…" : "优先转录 · 正在下载音轨…",
       queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
       ready: warning ? `${warning} 已识别的字幕仍可复制。`
         : message.storageWarning || "字幕已就绪，可点击复制。",
       canceled: message.message || "已取消本次请求。",
       error: message.message,
-      "model-required": message.message,
     }[jobPhase] ?? "";
     const step = {
       decoding: "正在解码已下载的音轨…", loading: "正在加载本地语音模型…", recognizing: "正在识别语音…",
@@ -441,11 +433,6 @@
 
   retrySummary.addEventListener("click", () => {
     if (!retry.open) retryLanguage.value = "auto";
-  });
-  modelSetup.addEventListener("click", event => {
-    const video = currentVideo();
-    if (!event.isTrusted || !video) return;
-    void sendBackground({type: "vcl-open-model-settings", url: video.url}).catch(() => {});
   });
   retryStart.addEventListener("click", event => {
     const video = currentVideo();

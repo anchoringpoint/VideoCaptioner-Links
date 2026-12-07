@@ -1,5 +1,5 @@
 import {hasSpeechInput, mergeSegments, planSegments, SAMPLE_RATE} from "./audio-segments.js";
-import {modelStatus} from "./model-manager.js";
+import {ensureModel, MODEL_VERSION} from "./model-manager.js";
 import {idleRelease} from "./idle-release.js";
 
 const INFERENCE_STEP_TIMEOUT_MS = 120_000;
@@ -8,6 +8,7 @@ const AUDIO_TOO_LARGE = "音轨超过扩展的 192 MB 下载上限。可复制�
 let active;
 let paused;
 let worker;
+let modelPreparations = 0;
 const idle = idleRelease(() => {
   stopWorker(true);
   void chrome.runtime.sendMessage({type: "vcl-offscreen-idle"}).catch(() => {});
@@ -30,6 +31,41 @@ function report(job, state) {
   return chrome.runtime.sendMessage({
     type: "vcl-offscreen-state", tabId: job.tabId, url: job.url, state,
   }).catch(() => {});
+}
+
+async function prepareModel(job) {
+  modelPreparations += 1;
+  const {signal} = job.controller;
+  let lastProgress = -Infinity;
+  let started = false;
+  const modelEvent = (event, data = {}) => chrome.runtime.sendMessage({
+    type: "vcl-offscreen-model", event, id: job.id, version: MODEL_VERSION, ...data,
+  });
+  try {
+    const installed = await ensureModel(signal, (received, total) => {
+      if (received !== 0 && performance.now() - lastProgress < 750) return;
+      lastProgress = performance.now();
+      const state = {phase: "downloading", step: "model", received, total};
+      void modelEvent("downloading", {received, total}).catch(() => {});
+      void report(job, state);
+    }, async () => {
+      if (job.queued && await modelEvent("retry-blocked")) {
+        throw new Error("语音模型下载暂时失败，后台稍后会重试。");
+      }
+      started = true;
+    });
+    if (installed) {
+      await modelEvent("ready").catch(() => {});
+    }
+  } catch (error) {
+    if (started && !signal.aborted) {
+      await modelEvent("failed").catch(() => {});
+    }
+    throw error;
+  } finally {
+    if (started) await modelEvent("finished").catch(() => {});
+    modelPreparations -= 1;
+  }
 }
 
 function pauseAtBoundary(job) {
@@ -270,6 +306,9 @@ async function run(job) {
       await report(job, draftResult(job, draft));
       return;
     }
+    await prepareModel(job);
+    signal.throwIfAborted();
+    await pauseAtBoundary(job);
     const blob = await download(job);
     signal.throwIfAborted();
     await pauseAtBoundary(job);
@@ -291,12 +330,9 @@ async function run(job) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.target !== "vcl-offscreen" || sender.url !== chrome.runtime.getURL("bilibili.js")) return false;
-  if (message.type === "model-status") {
-    modelStatus().then(reply);
-    return true;
-  } else if (message.type === "defer-close") {
+  if (message.type === "defer-close") {
     scheduleIdle();
-    reply(Boolean(worker));
+    reply(Boolean(worker) || modelPreparations > 0);
   } else if (message.type === "status" || message.type === "paused") {
     const job = message.type === "status" ? active : paused;
     if (job) {

@@ -9,13 +9,13 @@
   const SUBTITLE_LOOKUP_TIMEOUT_MS = 25_000;
   const WATCH_LATER_OPEN_SYNC_MS = 15_000;
   const supportedLanguages = ["auto", "zh", "en", "ja"];
-  const modelRequiredMessage = "请在扩展选项中下载或导入 SenseVoice 模型，再开始本地转录。";
   const subtitleLookups = new Map();
   let lastWatchLaterOpenSync = -Infinity;
   let starting;
   let closing;
   let queueOperations = Promise.resolve();
   let syncOperations = Promise.resolve();
+  let modelOperations = Promise.resolve();
 
   const videoUrl = value => vclVideoPage(value)?.url ?? null;
 
@@ -154,16 +154,14 @@
         ? await chrome.storage.local.get("backgroundTranscriptionMode").catch(() => ({})) : {};
       const lowUsage = Boolean(queued) && backgroundTranscriptionMode !== "fast";
       if (task.canceled) return {canceled: true};
+      const media = part ? await bilibiliAudio(part, lowUsage) : await youtubeAudio(tabId, video);
+      if (task.canceled) return {canceled: true};
       if (!await hasJobPage()) {
         await chrome.offscreen.createDocument({
           url: "offscreen.html", reasons: ["BLOBS"],
           justification: "在浏览器内处理已下载的音频并本地转录。",
         });
       }
-      const model = await jobPage("model-status");
-      if (model?.state !== "ready") return {modelRequired: true, error: modelRequiredMessage};
-      if (task.canceled) return {canceled: true};
-      const media = part ? await bilibiliAudio(part, lowUsage) : await youtubeAudio(tabId, video);
       if (video.site === "bilibili") await audioReferer(media.urls);
       if (task.canceled) return {canceled: true};
       const response = await jobPage("start", {
@@ -297,9 +295,7 @@
         } else {
           const result = await start(tabId, video, undefined, part, language);
           if (result.busy) return true;
-          if (result.error) await showState(tabId, video.url, {
-            phase: result.modelRequired ? "model-required" : "error", message: result.error,
-          });
+          if (result.error) await showState(tabId, video.url, {phase: "error", message: result.error});
           running = result.ok;
         }
       }
@@ -617,7 +613,8 @@
       const queue = await readQueue();
       const retry = queue.filter(task => task.automatic && task.status === "error"
         && task.message === PARTIAL_TRANSCRIPTION_MESSAGE);
-      if (!retry.length) return;
+      const resumed = wakeModelTasks(queue, updateTask);
+      if (!retry.length && !resumed) return;
       for (const task of retry) {
         updateTask(task, "queued");
         delete task.failures;
@@ -690,7 +687,6 @@
       return {canceled: true, message: "播放页正在切换，请在当前视频重新点击。"};
     }
     if (message.type === "vcl-subtitle-status") return subtitleStatus(video);
-    if (message.type === "vcl-open-model-settings") return chrome.runtime.openOptionsPage();
     if (message.type === "vcl-transcribe") {
       if (message.language !== undefined && !supportedLanguages.includes(message.language)) {
         return {error: "请选择自动识别、中文、日语或英语。"};
@@ -700,7 +696,33 @@
     return cancel(tabId, video.url);
   }
 
+  async function handleModelEvent({event, id, version, received, total}) {
+    if (event === "retry-blocked") {
+      const {modelAutoRetry} = await chrome.storage.local.get("modelAutoRetry");
+      return modelAutoRetry?.version === version && modelAutoRetry.at > Date.now();
+    }
+    if (event === "downloading") {
+      return chrome.storage.session.set({automaticModelDownload: {id, received, total}});
+    }
+    if (event === "ready") {
+      return chrome.storage.local.set({localModelState: {ready: true, changedAt: Date.now()}, modelAutoRetry: null});
+    }
+    if (event === "failed") {
+      return chrome.storage.local.set({modelAutoRetry: {version, at: Date.now() + 120_000}});
+    }
+    if (event === "finished") {
+      const {automaticModelDownload} = await chrome.storage.session.get("automaticModelDownload");
+      if (automaticModelDownload?.id === id) await chrome.storage.session.remove("automaticModelDownload");
+    }
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type === "vcl-offscreen-model" && sender.url === offscreenPage) {
+      const operation = modelOperations.then(() => handleModelEvent(message));
+      modelOperations = operation.catch(error => console.warn("VideoCaptioner model status:", error));
+      operation.then(reply, () => reply(false));
+      return true;
+    }
     if (message?.type === "vcl-offscreen-idle" && sender.url === offscreenPage) {
       void closeIdle();
       return false;
@@ -733,8 +755,7 @@
       return true;
     }
     if (sender.frameId !== 0 || sender.id !== chrome.runtime.id || sender.tab?.id === undefined) return false;
-    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status",
-      "vcl-open-model-settings"].includes(message?.type)) {
+    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status"].includes(message?.type)) {
       return false;
     }
     handleVideoMessage(message, sender.tab.id).then(reply, error => reply({

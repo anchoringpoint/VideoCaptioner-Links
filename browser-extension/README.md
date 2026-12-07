@@ -94,11 +94,11 @@ python scripts/build_browser_extension.py
 
 ## 模型与运行时
 
-扩展 ZIP 包含 sherpa-onnx 单线程 WASM 运行时。首次需要本地转录时，在扩展选项的「本地语音模型」中选择 Hugging Face 或 HF-Mirror 下载。也可以下载同版本的 `model.int8.onnx` 和 `tokens.txt`，点击「导入本地模型」同时选中两个文件。安装时会校验大小和 SHA-256。
+扩展 ZIP 包含 sherpa-onnx 单线程 WASM 运行时。首次需要本地转录时，扩展会在后台自动下载模型，Hugging Face 失败后会切换到 HF-Mirror。可在扩展选项的「本地语音模型」中查看进度、手动下载，或同时导入同版本的 `model.int8.onnx` 和 `tokens.txt`。安装时会校验大小和 SHA-256。
 
-本地模型约 240 MB，优先存放于浏览器的 OPFS，必要时使用 Cache API。同一模型版本可跨扩展升级复用。换模型版本后会提示安装，新模型就绪后清理旧模型。删除模型缓存时，字幕缓存继续保留。
+本地模型约 240 MB，优先存放于浏览器的 OPFS，必要时使用 Cache API。同一模型版本可跨扩展升级复用。需要下载新版模型时，校验通过后会清理旧模型。删除模型缓存时，字幕缓存继续保留。
 
-使用 `python scripts/build_browser_extension.py` 构建扩展 ZIP。缺少模型期间，站内字幕照常读取，需要本地转录的任务会等待安装。
+使用 `python scripts/build_browser_extension.py` 构建扩展 ZIP。有站内字幕或已缓存字幕的视频可直接复制。首次需要本地转录的任务会在模型校验通过后继续。
 
 - [SenseVoice-Small 量化模型](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07)
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)

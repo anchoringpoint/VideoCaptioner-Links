@@ -21,14 +21,24 @@ function setFeedback(message, error = false) {
 
 async function refresh() {
   const request = ++statusRequest;
-  const model = await modelStatus();
+  const [model, {automaticModelDownload: automatic}] = await Promise.all([
+    modelStatus(), chrome.storage.session.get("automaticModelDownload").catch(() => ({})),
+  ]);
   if (operation || request !== statusRequest) return;
+  const background = model.state === "busy" && automatic;
+  progress.hidden = !background;
+  if (background) {
+    progress.max = automatic.total;
+    progress.value = automatic.received;
+  }
   summary.dataset.state = model.state;
   summary.textContent = {
     ready: `已就绪 · ${megabytes(model.bytes)}`,
     missing: "未安装",
     damaged: "文件损坏或无法读取",
-    busy: "模型正在安装",
+    busy: background
+      ? `正在自动下载 · ${megabytes(automatic.received)} / ${megabytes(automatic.total)}`
+      : "模型正在安装",
   }[model.state];
   download.disabled = importButton.disabled = model.state === "busy";
   remove.hidden = !["ready", "damaged"].includes(model.state);
@@ -87,7 +97,8 @@ remove.addEventListener("click", async () => {
   }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.localModelState) void refresh();
+  if ((area === "local" && changes.localModelState)
+    || (area === "session" && changes.automaticModelDownload)) void refresh();
 });
 window.addEventListener("focus", () => void refresh());
 void refresh();

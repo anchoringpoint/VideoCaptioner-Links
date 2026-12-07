@@ -119,59 +119,88 @@ export function openModel() {
   });
 }
 
-async function installModel(getStream, signal, onProgress) {
-  return navigator.locks.request(LOCK, {signal}, async () => {
-    const storage = await modelStorage();
-    const generation = crypto.randomUUID();
-    let received = 0;
-    let lastReport = -Infinity;
-    try {
-      for (const [name, [size, hash]] of Object.entries(MODEL_FILES)) {
-        signal?.throwIfAborted();
-        const stream = await getStream(name);
-        let count = 0;
-        const meter = new TransformStream({
-          transform(chunk, controller) {
-            signal?.throwIfAborted();
-            count += chunk.byteLength;
-            if (count > size) throw new Error(`${name} 文件大小不符。`);
-            received += chunk.byteLength;
-            if (performance.now() - lastReport > 100) {
-              onProgress(received, MODEL_BYTES);
-              lastReport = performance.now();
-            }
-            controller.enqueue(chunk);
-          },
-        });
-        const path = `${generation}/${name}`;
-        await storage.write(path, stream.pipeThrough(meter, {signal}), size);
-        signal?.throwIfAborted();
-        if (count !== size) throw new Error(`${name} 文件大小不符。`);
-        onProgress(received, MODEL_BYTES);
-        const buffer = await (await storage.read(path)).arrayBuffer();
-        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
-        if (Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("") !== hash) {
-          throw new Error(`${name} SHA-256 校验失败。`);
-        }
-      }
+async function installModel(storage, getStream, signal, onProgress) {
+  const generation = crypto.randomUUID();
+  let received = 0;
+  let lastReport = -Infinity;
+  try {
+    for (const [name, [size, hash]] of Object.entries(MODEL_FILES)) {
       signal?.throwIfAborted();
-      // Only publish the new generation after both files pass validation.
-      await storage.write("current", new Blob([generation]).stream());
-    } catch (error) {
-      await storage.remove(generation).catch(() => {});
-      throw error;
+      const stream = await getStream(name);
+      let count = 0;
+      const meter = new TransformStream({
+        transform(chunk, controller) {
+          signal?.throwIfAborted();
+          count += chunk.byteLength;
+          if (count > size) throw new Error(`${name} 文件大小不符。`);
+          received += chunk.byteLength;
+          if (performance.now() - lastReport > 100) {
+            onProgress(received, MODEL_BYTES);
+            lastReport = performance.now();
+          }
+          controller.enqueue(chunk);
+        },
+      });
+      const path = `${generation}/${name}`;
+      await storage.write(path, stream.pipeThrough(meter, {signal}), size);
+      signal?.throwIfAborted();
+      if (count !== size) throw new Error(`${name} 文件大小不符。`);
+      onProgress(received, MODEL_BYTES);
+      const buffer = await (await storage.read(path)).arrayBuffer();
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
+      if (Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("") !== hash) {
+        throw new Error(`${name} SHA-256 校验失败。`);
+      }
     }
-    await storage.prune(generation).catch(error => console.warn("VideoCaptioner model cleanup:", error));
-  });
+    signal?.throwIfAborted();
+    // Only publish the new generation after both files pass validation.
+    await storage.write("current", new Blob([generation]).stream());
+  } catch (error) {
+    await storage.remove(generation).catch(() => {});
+    throw error;
+  }
+  await storage.prune(generation).catch(error => console.warn("VideoCaptioner model cleanup:", error));
 }
 
-export function downloadModel(source, signal, onProgress = () => {}) {
-  if (!Object.hasOwn(MODEL_SOURCES, source)) throw new Error("未识别的下载源。");
-  return installModel(async name => {
+function downloadFrom(storage, source, signal, onProgress) {
+  return installModel(storage, async name => {
     const response = await fetch(MODEL_SOURCES[source] + name, {signal, credentials: "omit"});
     if (!response.ok || !response.body) throw new Error(`模型下载失败（HTTP ${response.status}），请切换下载源。`);
     return response.body;
   }, signal, onProgress);
+}
+
+export function downloadModel(source, signal, onProgress = () => {}) {
+  if (!Object.hasOwn(MODEL_SOURCES, source)) throw new Error("未识别的下载源。");
+  return navigator.locks.request(LOCK, {signal}, async () =>
+    downloadFrom(await modelStorage(), source, signal, onProgress));
+}
+
+export function ensureModel(signal, onProgress, beforeDownload) {
+  return navigator.locks.request(LOCK, {signal}, async () => {
+    const storage = await modelStorage();
+    try {
+      await currentFiles(storage);
+      return false;
+    } catch {
+      // Missing and damaged files are replaced only after validation.
+    }
+    await beforeDownload();
+    let failure;
+    for (const source of Object.keys(MODEL_SOURCES)) {
+      signal.throwIfAborted();
+      onProgress(0, MODEL_BYTES);
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(12 * 60_000)]);
+      try {
+        await downloadFrom(storage, source, timeout, onProgress);
+        return true;
+      } catch (error) {
+        signal.throwIfAborted();
+        failure = error;
+      }
+    }
+    throw new Error("语音模型自动下载失败。请检查网络后重试，也可在扩展选项切换下载源或导入模型。", {cause: failure});
+  });
 }
 
 export function importModel(files, signal, onProgress = () => {}) {
@@ -180,7 +209,8 @@ export function importModel(files, signal, onProgress = () => {}) {
     || !Object.entries(MODEL_FILES).every(([name, [size]]) => byName.get(name)?.size === size)) {
     throw new Error("请选择完整的 model.int8.onnx 和 tokens.txt，文件名及大小必须匹配。");
   }
-  return installModel(name => byName.get(name).stream(), signal, onProgress);
+  return navigator.locks.request(LOCK, {signal}, async () =>
+    installModel(await modelStorage(), name => byName.get(name).stream(), signal, onProgress));
 }
 
 export function deleteModel() {

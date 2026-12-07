@@ -1,5 +1,4 @@
 function modelQueueStatus(result) {
-  if (result.modelRequired) return "model-required";
   if (result.busy) return "queued";
   return result.ready ? "ready" : "error";
 }
