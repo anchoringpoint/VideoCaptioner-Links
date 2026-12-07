@@ -239,6 +239,7 @@
   }
 
   function updateTask(task, status, message) {
+    if (status === "ready" && task.status !== "ready") task.finishedAt = Date.now();
     task.status = status;
     task.message = message ?? "";
     if (status !== "ready") {
@@ -264,6 +265,7 @@
         ready ? {...state, platform: "本地文件", language: state.language || job.language} : undefined);
       await jobPage("release", {id: job.id});
       if (saved) {
+        await chrome.storage.local.set({localTranscriptionChangedAt: Date.now()}).catch(() => {});
         await vclRemoveLocalMedia(job.id).catch(error => console.warn("VideoCaptioner local cleanup:", error));
         if (ready) {
           await chrome.notifications.create(`vcl-local:${job.id}`, {
@@ -352,21 +354,17 @@
         active = null;
       }
       const requests = await readPriorities();
+      const local = (!active || active.queued) && (await readLocalJobs()).filter(vclLocalPending)
+        .sort((left, right) => left.createdAt - right.createdAt)[0];
       if (starting || active) {
-        if (active?.queued && requests.length && (requests[0].language || !isSameVideo(active, requests[0]))) {
+        if (active?.queued && (local || (requests.length
+          && (requests[0].language || !isSameVideo(active, requests[0]))))) {
           await jobPage("pause", {id: active.id});
         }
         return;
       }
       const paused = await jobStatus("paused");
       if (requests.length && await runPriority(requests, paused)) return;
-      if (paused) {
-        if (queue.some(item => item.id === paused.id && item.status === "running")) {
-          if (await jobPage("resume", {id: paused.id})) return;
-        } else await jobPage("cancel", {id: paused.id});
-      }
-      const local = (await readLocalJobs()).filter(vclLocalPending)
-        .sort((left, right) => left.createdAt - right.createdAt)[0];
       if (local) {
         await ensureQueueAlarm();
         starting = {id: local.id};
@@ -384,6 +382,11 @@
           starting = undefined;
         }
         return;
+      }
+      if (paused) {
+        if (queue.some(item => item.id === paused.id && item.status === "running")) {
+          if (await jobPage("resume", {id: paused.id})) return;
+        } else await jobPage("cancel", {id: paused.id});
       }
       const probe = queue.filter(task => task.batchProbe && task.status === "queued").slice(0, 3);
       if (probe.length) {
@@ -428,17 +431,68 @@
     });
   }
 
-  async function queueSnapshot() {
+  async function queueSnapshot({unified = false} = {}) {
     const queue = await readQueue();
-    const active = queue.some(pending) ? await jobStatus() : null;
-    const paused = queue.some(pending) ? await jobStatus("paused") : null;
+    const [active, paused] = unified || queue.some(pending)
+      ? await Promise.all([jobStatus(), jobStatus("paused")]) : [];
     const {watchLaterAuto, watchLaterSync} = await chrome.storage.local.get(["watchLaterAuto", "watchLaterSync"]);
-    return {
+    const state = {
       queue: queue.map(item => item.id === active?.id && !terminal(active)
         ? {...item, progress: active.state}
         : item.id === paused?.id ? {...item, progress: {...paused.state, step: "paused"}} : item),
       automatic: watchLaterAuto !== false, sync: watchLaterSync,
     };
+    if (!unified) return state;
+    const [local, history] = await Promise.all([readLocalJobs(), readTranscriptionHistory()]);
+    const localTasks = local.sort((left, right) => right.createdAt - left.createdAt).map(item => ({
+      ...item, local: true, url: `${workbenchPage}#${item.id}`,
+      progress: item.id === active?.id && !terminal(active) ? active.state : item.progress,
+    }));
+    const current = active && !terminal(active) && (localTasks.find(item => item.id === active.id)
+      ?? state.queue.find(item => item.id === active.id)
+      ?? {id: active.id, url: active.url, title: active.title || active.url, progress: active.state,
+        status: "running", foreground: true});
+    const historyByUrl = new Map(history.flatMap(item => item.urls.map(url => [url, item])));
+    const videoTasks = state.queue.filter(item => item.source !== "site").map(item => {
+      const recorded = historyByUrl.get(item.url);
+      return item.status === "ready" && recorded ? {...item, finishedAt: recorded.finishedAt,
+        source: recorded.source, urls: recorded.urls} : item;
+    });
+    const listedUrls = new Set(videoTasks.flatMap(item => [item.url, ...(item.urls ?? [])]));
+    const completed = history.filter(item => !item.urls.some(url => listedUrls.has(url)));
+    const tasks = [...localTasks, ...(current?.foreground ? [current] : []), ...videoTasks, ...completed];
+    return {...state, tasks, current};
+  }
+
+  async function recentTasks(tasks) {
+    const candidates = tasks.filter(item => item.status === "ready" && item.source !== "site")
+      .sort((left, right) => (right.finishedAt ?? 0) - (left.finishedAt ?? 0));
+    const recent = [];
+    for (const item of candidates) {
+      const target = item.local ? {id: item.id}
+        : {url: item.url, source: item.source, urls: item.urls};
+      if (!item.local && !await transcribedVideo(target, true)) continue;
+      recent.push({title: item.title || item.url, url: item.url, target});
+      if (recent.length === 2) break;
+    }
+    return recent;
+  }
+
+  async function transcribedVideo(target, keyOnly = false) {
+    if (!["manual", ...supportedLanguages].includes(target.source) || !videoUrl(target.url)) return null;
+    for (const url of [target.url, ...(Array.isArray(target.urls) ? target.urls.slice(0, 4) : [])]) {
+      if (videoUrl(url) !== url) continue;
+      const result = await readTranscribedSubtitle(url, target.source, keyOnly);
+      if (result) return result;
+    }
+    return null;
+  }
+
+  async function popupTranscript(target = {}) {
+    const result = VCL_LOCAL_ID.test(target.id ?? "") ? await readLocalResult(target.id) : await transcribedVideo(target);
+    if (!result?.transcript?.trim()) return {error: "字幕已清理或尚未就绪。"};
+    const {title, description, transcript} = result;
+    return {title, description, transcript};
   }
 
   async function subtitleStatus(video) {
@@ -459,13 +513,11 @@
   }
 
   async function popupSnapshot(message) {
-    const [snapshot, {watchLaterMemberUrls = []}, tab] = await Promise.all([
-      queueSnapshot(), chrome.storage.local.get("watchLaterMemberUrls"),
+    const [snapshot, tab] = await Promise.all([
+      queueSnapshot({unified: true}),
       Number.isInteger(message.tabId) ? chrome.tabs.get(message.tabId).catch(() => null) : null,
     ]);
-    const members = new Set(watchLaterMemberUrls);
-    const queue = snapshot.queue.filter(task => !task.collectionTask || members.has(task.url));
-    const active = queue.find(task => task.status === "running" && task.progress?.step !== "paused");
+    const {tasks, current: active} = snapshot;
     const video = vclVideoPage(tab?.url);
     let caption;
     if (video && video.url === message.url) {
@@ -474,9 +526,10 @@
     }
     return {
       caption, automatic: snapshot.automatic, syncFailed: snapshot.sync?.ok === false,
-      ready: queue.filter(task => task.status === "ready").length,
-      waiting: queue.filter(task => task.status === "queued" || task.progress?.step === "paused").length,
-      running: active && {title: active.title, progress: active.progress},
+      ready: tasks.filter(task => task.status === "ready").length,
+      waiting: tasks.filter(task => task.status === "queued" || task.progress?.step === "paused").length,
+      running: active && {title: active.title, url: active.url, progress: active.progress},
+      recent: await recentTasks(tasks),
     };
   }
 
@@ -870,6 +923,7 @@
       });
     } else await removeLocalResult(id);
     void runQueue().catch(() => {});
+    await chrome.storage.local.set({localTranscriptionChangedAt: Date.now()}).catch(() => {});
     return true;
   }
 
@@ -933,8 +987,10 @@
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const fromOptions = sender.id === chrome.runtime.id && sender.url?.split("#", 1)[0] === optionsPage;
-    if (sender.id === chrome.runtime.id && sender.url === popupPage && message?.type === "vcl-popup-snapshot") {
-      popupSnapshot(message).then(reply, error => reply({error: error.message}));
+    if (sender.id === chrome.runtime.id && sender.url === popupPage
+      && ["vcl-popup-snapshot", "vcl-popup-transcript"].includes(message?.type)) {
+      const result = message.type === "vcl-popup-snapshot" ? popupSnapshot(message) : popupTranscript(message.target);
+      result.then(reply, error => reply({error: error.message}));
       return true;
     }
     if (sender.id === chrome.runtime.id && sender.url?.split("#")[0] === collectionPage
@@ -947,8 +1003,9 @@
       openCollection(sender, message).then(reply, error => reply({error: error.message}));
       return true;
     }
-    if (sender.id === chrome.runtime.id && sender.url?.split("#")[0] === workbenchPage
-      && ["vcl-local-add", "vcl-local-cancel", "vcl-local-remove"].includes(message?.type)) {
+    const fromWorkbench = sender.id === chrome.runtime.id && sender.url?.split("#", 1)[0] === workbenchPage;
+    if ((fromWorkbench && message?.type === "vcl-local-add")
+      || ((fromWorkbench || fromOptions) && ["vcl-local-cancel", "vcl-local-remove"].includes(message?.type))) {
       changeWorkbench(message).then(reply, error => reply({error: error.message}));
       return true;
     }
@@ -979,7 +1036,7 @@
     if (fromOptions && message?.type?.startsWith("vcl-watch-later-")) {
       const task = {
         "vcl-watch-later-list": syncWatchLater,
-        "vcl-watch-later-state": queueSnapshot,
+        "vcl-watch-later-state": () => queueSnapshot({unified: true}),
         "vcl-watch-later-enqueue": () => changeQueue(message),
         "vcl-watch-later-retry": () => changeQueue(message),
         "vcl-watch-later-cancel": () => changeQueue(message),

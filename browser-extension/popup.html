@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="popup.css">
   <script src="video-page.js" defer></script>
   <script src="ai-platforms.js" defer></script>
+  <script src="ai-answer-language.js" defer></script>
   <script src="popup.js" type="module"></script>
 </head>
 <body>
@@ -58,7 +59,7 @@
       </div>
     </section>
 
-    <section class="card queue" aria-label="稍后再看">
+    <section class="card queue" aria-label="转录任务">
       <div class="row">
         <label for="automatic">自动为稍后再看备字幕</label>
         <input class="toggle" type="checkbox" role="switch" id="automatic" disabled>
@@ -68,7 +69,12 @@
         <span class="sr-only">查看后台任务详情</span>
         <span aria-hidden="true">›</span>
       </button>
+      <a id="running-title" class="task-link ellipsis" target="_blank" rel="noopener" hidden></a>
       <progress id="queue-progress" aria-label="当前后台任务进度" hidden></progress>
+      <div id="recent" class="recent" hidden>
+        <h2>最近完成</h2>
+        <ul id="recent-tasks"></ul>
+      </div>
     </section>
   </main>
   <footer>

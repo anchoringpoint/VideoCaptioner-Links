@@ -65,6 +65,11 @@ async function refresh() {
       selector.replaceChildren(...jobs.map(job => new Option(job.title, job.id)));
     }
     const id = location.hash.slice(1);
+    if (VCL_LOCAL_ID.test(id) && !jobs.some(entry => entry.id === id)) {
+      el("tasks").hidden = true;
+      status.textContent = "此转录任务已移除。可从「全部转录任务」打开其他结果。";
+      return;
+    }
     const job = jobs.find(entry => entry.id === id) ?? jobs[0];
     el("tasks").hidden = !job;
     if (!job) return;
@@ -138,6 +143,7 @@ for (const [button, type] of [["cancel", "vcl-local-cancel"], ["remove", "vcl-lo
   el(button).addEventListener("click", async () => {
     try {
       await notifyWorker(type, {id: selector.value});
+      if (type === "vcl-local-remove") location.hash = "";
       void refresh();
     } catch (error) {
       status.textContent = error.message;

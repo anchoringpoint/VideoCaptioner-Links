@@ -4,7 +4,7 @@ const SUBTITLE_DAY_MS = 86400_000;
 
 function subtitleTransaction(stores, mode, operation) {
   subtitleDatabase ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("video-captioner", 3);
+    const request = indexedDB.open("video-captioner", 4);
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) request.result.createObjectStore("subtitles");
       if (event.oldVersion < 2) request.result.createObjectStore("drafts");
@@ -12,6 +12,7 @@ function subtitleTransaction(stores, mode, operation) {
         request.result.createObjectStore("localJobs", {keyPath: "id"});
         request.result.createObjectStore("localResults");
       }
+      if (event.oldVersion < 4) request.result.createObjectStore("transcriptionHistory");
     };
     request.onsuccess = () => {
       const database = request.result;
@@ -63,14 +64,46 @@ function readSavedSubtitle(url, language) {
 function saveSubtitle(urls, source, result, draftKey) {
   const {title, author, description, transcript, segments, language, degradedSegments, transcriptionLanguage, elapsedMs} = result;
   const savedAt = Date.now();
-  return subtitleTransaction(draftKey ? ["subtitles", "drafts"] : ["subtitles"], "readwrite", transaction => {
+  const stores = ["subtitles"];
+  if (draftKey) stores.push("drafts", "transcriptionHistory");
+  return subtitleTransaction(stores, "readwrite", transaction => {
     const store = transaction.objectStore("subtitles");
     for (const url of urls) {
       store.put({title, author, description, transcript, segments, language, degradedSegments, transcriptionLanguage, elapsedMs, source, savedAt, urls},
         `${source}:${url}`);
     }
-    if (draftKey) transaction.objectStore("drafts").delete(draftKey);
+    if (draftKey) {
+      transaction.objectStore("drafts").delete(draftKey);
+      const history = transaction.objectStore("transcriptionHistory");
+      const url = urls.find(address => address.includes("/video/BV")) ?? urls[0];
+      const request = history.get("recent");
+      request.onsuccess = () => {
+        const entry = {id: draftKey, url, urls, title, source, status: "ready", finishedAt: savedAt};
+        const previous = (request.result ?? []).filter(item => !item.urls.some(address => urls.includes(address)));
+        history.put([entry, ...previous].slice(0, 24), "recent");
+      };
+    }
   });
+}
+
+function readTranscriptionHistory() {
+  return subtitleTransaction(["transcriptionHistory", "subtitles"], "readonly", transaction => {
+    const store = transaction.objectStore("subtitles");
+    const history = transaction.objectStore("transcriptionHistory").get("recent");
+    const entries = [];
+    history.onsuccess = () => {
+      for (const item of history.result ?? []) {
+        const request = store.getKey(`${item.source}:${item.url}`);
+        request.onsuccess = () => { if (request.result) entries.push(item); };
+      }
+    };
+    return {result: entries};
+  });
+}
+
+function readTranscribedSubtitle(url, source, keyOnly) {
+  const key = `${source}:${url}`;
+  return subtitleStore("readonly", store => keyOnly ? store.getKey(key) : store.get(key));
 }
 
 function readLocalJobs() {

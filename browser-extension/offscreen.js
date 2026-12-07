@@ -361,7 +361,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const job = message.type === "status" ? active : paused;
     if (job) {
       const {id, tabId, url, queued, state, cacheKeys, language, source, draftKey, local} = job;
-      reply({id, tabId, url, queued, state, cacheKeys, language, source, draftKey, local});
+      reply({id, tabId, url, queued, state, cacheKeys, language, source, draftKey, local, title: job.media.title});
     } else reply(null);
   } else if (message.type === "start" && !active) {
     idle.cancel();

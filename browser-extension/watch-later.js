@@ -12,9 +12,9 @@
   const manager = element("div");
   manager.id = "vcl-watch-manager";
   const tabs = element("nav");
-  tabs.setAttribute("aria-label", "提前转录");
+  tabs.setAttribute("aria-label", "转录任务管理");
   const listButton = element("button", "稍后再看");
-  const queueButton = element("button", "后台任务");
+  const queueButton = element("button", "全部转录任务");
   tabs.append(listButton, queueButton);
   const listPage = element("section");
   const listMessage = element("p", "勾选视频后加入队列，处理完即可打开视频复制全文。");
@@ -27,11 +27,13 @@
   listActions.append(refresh, enqueue);
   listPage.append(listMessage, list, listActions);
   const queuePage = element("section");
-  const queueMessage = element("p", "后台任务会逐个处理，离开本页后仍会继续。");
+  const localLink = element("a", "添加本地音视频");
+  localLink.href = chrome.runtime.getURL("workbench.html");
+  const queueMessage = element("p");
   const queueError = element("p");
   queueError.setAttribute("role", "status");
   const jobs = element("ul");
-  queuePage.append(queueMessage, queueError, jobs);
+  queuePage.append(localLink, queueMessage, queueError, jobs);
   manager.append(tabs, listPage, queuePage);
   details.append(manager);
 
@@ -80,11 +82,9 @@
   async function refreshBadge() {
     const generation = ++badgeRequest;
     try {
-      const {watchLaterQueue = [], watchLaterAuto, watchLaterSync} = await chrome.storage.local.get([
-        "watchLaterQueue", "watchLaterAuto", "watchLaterSync",
-      ]);
+      const state = await request("state");
       if (generation === badgeRequest && !details.open) {
-        showBadge(watchLaterQueue, watchLaterAuto !== false, watchLaterSync);
+        showBadge(state.tasks, state.automatic, state.sync);
       }
     } catch {
       if (generation === badgeRequest && !details.open) {
@@ -146,7 +146,8 @@
   function applyState(state) {
     automatic = state.automatic ?? automatic;
     sync = state.sync ?? sync;
-    renderQueue(state.queue);
+    latestQueue = state.queue;
+    renderQueue(state.tasks);
     listStatus();
   }
 
@@ -190,7 +191,11 @@
       selected = current;
       list.replaceChildren(rows);
       listLoaded = true;
-      applyState(state);
+      automatic = state.automatic ?? automatic;
+      sync = state.sync ?? sync;
+      latestQueue = state.queue;
+      updateListStatuses();
+      listStatus();
     } catch (error) {
       if (generation === listRequest) listMessage.textContent = error.message;
     } finally {
@@ -201,7 +206,7 @@
   function describe(task) {
     const state = task.progress;
     if (task.status === "running") {
-      if (state?.step === "paused") return "已暂停，让位给手动转录，将继续处理";
+      if (state?.step === "paused") return "已暂停，让位给优先任务，稍后继续";
       if (state?.phase === "downloading") {
         const label = state.step === "model" ? "正在下载语音模型" : "正在下载音轨";
         return state.total ? `${label} · ${Math.floor(state.received * 100 / state.total)}%` : label;
@@ -219,7 +224,7 @@
         ].filter(Boolean).join(" · ");
       }
       if (state?.step === "decoding") return "正在解码音轨";
-      return "正在查找字幕和音轨";
+      return task.local ? "正在读取本地文件" : "正在查找字幕和音轨";
     }
     if (!automatic && task.automatic && task.status === "queued") return "自动转录已暂停";
     if (task.status === "error" && task.retryAt && automatic) {
@@ -228,19 +233,23 @@
       return `${task.message} ${when}自动重试。`;
     }
     return {
-      queued: "等待检查站内字幕",
+      queued: task.local ? "等待本地转录" : "等待检查站内字幕",
       "model-required": task.message || "等待安装 SenseVoice 模型",
       ready: task.degradedSegments ? `已保存 · ${task.degradedSegments} 段识别异常` : "已保存全文",
       canceled: task.automatic ? "已暂停，可手动重试" : "已取消",
-      error: task.message || "处理失败，请重试。",
+      error: task.message || (task.local ? "处理失败，请重新添加文件。" : "处理失败，请重试。"),
     }[task.status] ?? "";
   }
 
   async function act(action, data) {
     try {
-      const {queue} = await request(action, data);
-      queueRequest += 1;
-      renderQueue(queue);
+      if (action.startsWith("local-")) {
+        const reply = await chrome.runtime.sendMessage({type: `vcl-${action}`, ...data});
+        if (reply !== true) throw new Error(reply?.error || "无法更新本地任务。");
+      } else {
+        await request(action, data);
+      }
+      await loadQueue();
       queueError.textContent = "";
       return true;
     } catch (error) {
@@ -250,9 +259,7 @@
   }
 
   function renderQueue(queue) {
-    latestQueue = queue;
     showBadge(queue, automatic, sync);
-    queue = queue.filter(task => task.source !== "site");
     const ids = new Set(queue.map(task => task.id));
     for (const [id, row] of jobRows) {
       if (!ids.has(id)) {
@@ -260,6 +267,7 @@
         jobRows.delete(id);
       }
     }
+    let position = jobs.firstElementChild;
     for (const task of queue) {
       let row = jobRows.get(task.id);
       if (!row) {
@@ -273,28 +281,30 @@
         const action = element("button", "", "vcl-watch-secondary");
         body.append(title, detail);
         node.append(body, action);
-        jobs.append(node);
         row = {node, detail, action};
         jobRows.set(task.id, row);
         action.addEventListener("click", async event => {
           if (!event.isTrusted) return;
           action.disabled = true;
-          const type = ["queued", "running"].includes(row.status) ? "cancel" : "retry";
+          const pending = ["queued", "running"].includes(row.status);
+          const type = task.local ? (pending ? "local-cancel" : "local-remove") : pending ? "cancel" : "retry";
           await act(type, {id: task.id});
           action.disabled = false;
         });
       }
+      if (row.node !== position) jobs.insertBefore(row.node, position);
+      position = row.node.nextElementSibling;
       row.status = task.status;
       row.node.dataset.status = task.status;
       const description = describe(task);
-      if (row.detail.textContent !== description) row.detail.textContent = description;
-      row.action.hidden = ["ready", "model-required"].includes(task.status);
+      const label = task.local ? `本地文件 · ${description}` : description;
+      if (row.detail.textContent !== label) row.detail.textContent = label;
+      row.action.hidden = task.foreground || (!task.local && ["ready", "model-required"].includes(task.status));
       const actionLabel = ["queued", "running"].includes(task.status)
-        ? (task.automatic ? "暂停" : "取消") : "重试";
+        ? (task.automatic ? "暂停" : "取消") : task.local ? "移除" : "重试";
       if (row.action.textContent !== actionLabel) row.action.textContent = actionLabel;
     }
-    queueMessage.textContent = sync?.ok === false ? sync.message
-      : queue.length ? "离开本页后，扩展仍会逐个处理后台任务。" : "还没有后台任务。";
+    queueMessage.textContent = queue.length ? "本地任务优先于自动备字幕。关闭此页后，任务继续运行。" : "还没有转录任务。";
     updateListStatuses();
   }
 
@@ -315,7 +325,10 @@
   }
 
   refresh.addEventListener("click", loadList);
-  listButton.addEventListener("click", () => tab("list"));
+  listButton.addEventListener("click", () => {
+    tab("list");
+    if (!listLoaded) void loadList();
+  });
   queueButton.addEventListener("click", () => tab("queue"));
   enqueue.addEventListener("click", async event => {
     if (!event.isTrusted) return;
@@ -329,7 +342,8 @@
   });
   tab("queue");
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && (changes.watchLaterQueue || changes.watchLaterAuto || changes.watchLaterSync)) {
+    if (area === "local" && (changes.watchLaterQueue || changes.watchLaterAuto || changes.watchLaterSync
+      || changes.localTranscriptionChangedAt)) {
       if (details.open) void loadQueue();
       else void refreshBadge();
     }
@@ -340,7 +354,6 @@
       void refreshBadge();
       return;
     }
-    void loadList();
     void loadQueue();
     refreshTimer = setInterval(loadQueue, 2000);
   });

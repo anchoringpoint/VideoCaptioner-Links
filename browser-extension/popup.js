@@ -12,6 +12,7 @@ let refreshing = false;
 let modelReading = false;
 let opening = false;
 let captionCache;
+let recentSignature = "";
 
 el("version").textContent = `v${chrome.runtime.getManifest().version}`;
 for (const [id, item] of vclAiPlatforms) platform.add(new Option(item.label, id));
@@ -60,10 +61,54 @@ async function refreshModel() {
   }
 }
 
+function showRecent(items = []) {
+  const signature = JSON.stringify(items);
+  if (signature === recentSignature) return;
+  recentSignature = signature;
+  el("recent").hidden = !items.length;
+  el("recent-tasks").replaceChildren(...items.map(item => {
+    const row = document.createElement("li");
+    const link = document.createElement("a");
+    link.className = "task-link ellipsis";
+    link.textContent = item.title;
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "复制字幕";
+    button.setAttribute("aria-label", `复制字幕 ${item.title}`);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const result = await chrome.runtime.sendMessage({type: "vcl-popup-transcript", target: item.target});
+        if (!result?.transcript) throw new Error(result?.error || "无法读取字幕");
+        const {aiAnswerLanguage} = await chrome.storage.local.get("aiAnswerLanguage").catch(() => ({}));
+        const language = vclAiAnswerLanguages.get(vclAiAnswerLanguage(aiAnswerLanguage)).promptName;
+        const description = result.description?.trim();
+        const text = [result.title?.trim() || item.title, description && description !== "-" ? `简介\n${description}` : "",
+          `字幕\n${result.transcript}`, `请根据内容体裁选择最合适的总结框架，用${language}回答。`].filter(Boolean).join("\n\n");
+        await navigator.clipboard.writeText(text);
+        button.textContent = "已复制";
+        el("notice").textContent = "";
+      } catch (error) {
+        el("notice").textContent = error.message || "无法复制字幕";
+      } finally {
+        button.disabled = false;
+      }
+    });
+    row.append(link, button);
+    return row;
+  }));
+}
+
 function showQueue(snapshot) {
   const message = el("queue-status");
   const progress = el("queue-progress");
+  const runningTitle = el("running-title");
   progress.hidden = true;
+  runningTitle.hidden = true;
+  showRecent(snapshot?.recent);
   if (!snapshot || snapshot.error) {
     message.textContent = "暂时无法读取后台队列";
     return;
@@ -84,7 +129,12 @@ function showQueue(snapshot) {
     } else {
       progress.removeAttribute("value");
     }
-    message.textContent = `${step}${detail} · ${running.title}`;
+    message.textContent = `${step}${detail}`;
+    if (running.url) {
+      runningTitle.textContent = running.title || running.url;
+      runningTitle.href = running.url;
+      runningTitle.hidden = false;
+    }
   } else if (snapshot.automatic === false) {
     message.textContent = `自动备字幕已暂停 · 已完成 ${ready}`;
   } else if (syncFailed) {
@@ -188,7 +238,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.subtitleCacheChangedAt || changes.transcriptionLanguage || changes.watchLaterQueue) {
       captionCache = undefined;
       void refresh();
-    } else if (changes.watchLaterSync || changes.watchLaterAuto) void refresh();
+    } else if (changes.watchLaterSync || changes.watchLaterAuto || changes.localTranscriptionChangedAt) void refresh();
   } else if (area === "session" && changes.automaticModelDownload) void refreshModel();
 });
 
