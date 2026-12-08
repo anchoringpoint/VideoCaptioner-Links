@@ -141,6 +141,9 @@
   let playerAnchor;
   let copyFeedback;
   const playerResize = new ResizeObserver(scheduleRefresh);
+  const toolbarSlot = document.createElement("div");
+  toolbarSlot.className = "vcl-toolbar-slot";
+  toolbarSlot.setAttribute("aria-hidden", "true");
   void chrome.storage.local.get("aiSummaryPlatform").then(settings => {
     if (vclAiPlatforms.has(settings.aiSummaryPlatform)) aiPlatform = settings.aiSummaryPlatform;
   }).catch(() => {});
@@ -362,7 +365,10 @@
     if (page || (listPage && !more.hidden)) {
       placeControls(anchor, page?.site);
     }
-    else root.remove();
+    else {
+      toolbarSlot.remove();
+      root.remove();
+    }
   }
 
   function playerHeaderPlacement(info, box) {
@@ -398,13 +404,24 @@
     const width = anchored ? Math.min(280, Math.floor(box.left) - 16) : 0;
     const beside = width >= 250;
     let placement;
+    let useSlot = false;
     if (anchored && site === "bilibili") {
       const hasHeader = anchor.matches(".video-info-container, #viewbox_report");
       const playerTop = hasHeader ? box.bottom : box.top;
       if (beside) {
         placement = {left: Math.round(box.left) - width - 8, top: Math.round(playerTop), width};
       } else {
-        placement = hasHeader ? playerHeaderPlacement(anchor, box) : undefined;
+        placement = hasHeader ? playerHeaderPlacement(anchor, box) : null;
+        if (!placement) {
+          useSlot = true;
+          // Reserve space in the page while keeping the interactive controls outside the site's player tree.
+          if (hasHeader && anchor.nextElementSibling !== toolbarSlot) anchor.after(toolbarSlot);
+          if (!hasHeader && anchor.previousElementSibling !== toolbarSlot) anchor.before(toolbarSlot);
+          const slotBox = toolbarSlot.getBoundingClientRect();
+          const left = Math.max(8, Math.round(slotBox.left));
+          const slotWidth = Math.min(256, Math.floor(slotBox.right) - left, innerWidth - left - 8);
+          if (slotWidth > 0) placement = {left, top: Math.ceil(slotBox.top) + 4, width: slotWidth};
+        }
       }
     } else if (beside) {
       placement = {left: Math.round(box.left) - width - 8, top: Math.round(box.top), width};
@@ -412,6 +429,7 @@
       const left = Math.max(8, Math.round(box.left));
       placement = {left, top: Math.round(box.bottom) + 8, width: Math.min(256, innerWidth - left - 8, box.width)};
     }
+    if (!useSlot) toolbarSlot.remove();
     // Video controls scroll with their page anchor, including when the site docks the player.
     root.hidden = Boolean(document.fullscreenElement) || Boolean(site && !placement)
       || Boolean(placement && (placement.top + 32 <= 0 || placement.top >= innerHeight));

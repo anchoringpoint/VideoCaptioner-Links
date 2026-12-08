@@ -61,6 +61,15 @@ body[data-theme="dark"] #vcl-copy-control {
   max-width: calc(100vw - 24px);
 }
 
+.vcl-toolbar-slot {
+  display: block;
+  min-height: 72px;
+}
+
+@media (max-width: 280px) {
+  .vcl-toolbar-slot { min-height: 110px; }
+}
+
 #vcl-copy-control .vcl-toolbar {
   display: flex;
   flex-wrap: wrap;
