@@ -81,12 +81,13 @@ YouTube 也支持播放页一键复制，优先使用官方文字稿。扩展会
 
 可以。在 UP 主空间跨页选择视频并成组，可复制整组字幕，或导出含目录和时间链接的 Markdown，供 Obsidian 等编辑器打开。
 
-## 相关开源工具（同系列零依赖套件）
+## 相关 AI 工具
 
-三款工具可独立使用。零依赖指项目运行时无第三方界面库，用户脚本需要 Tampermonkey，离线转录需要语音模型。
+四款工具可独立使用，也可以搭配使用。把视频字幕送给 AI，按需组合提示词、查看 Gemini 额度，最后把 AI 输出整理成 Obsidian 笔记。
 
 | 阶段 | 工具 | 用途 | 安装 |
 | --- | --- | --- | --- |
 | 1 · 提取字幕 | [VideoCaptioner-Links](https://github.com/anchoringpoint/VideoCaptioner-Links) | 将 B 站或 YouTube 视频变成可复制、可导出的字幕 | [GitHub 发行 ZIP](https://github.com/anchoringpoint/VideoCaptioner-Links/releases/latest) |
 | 2 · 组装提示词 | [ai-prompt-atom-combiner](https://github.com/anchoringpoint/ai-prompt-atom-combiner) | 在 AI 网页里组合归纳、语言与输出格式规则 | [Greasy Fork](https://greasyfork.org/zh-CN/scripts/609589) |
 | 3 · 查看额度 | [gemini-quota-monitor](https://github.com/anchoringpoint/gemini-quota-monitor) | 在 Gemini 对话页查看额度和重置倒计时 | [GitHub 发行 ZIP](https://github.com/anchoringpoint/gemini-quota-monitor/releases/latest) |
+| 4 · 整理笔记 | [Paste AI Notes into Obsidian](https://github.com/anchoringpoint/Paste-AI-Notes-into-Obsidian-Markdown-Cleanup-Hotkey) | 用 Windows 热键清理复制的 AI 答案，再粘贴到 Obsidian | [一键安装 ZIP](https://github.com/anchoringpoint/Paste-AI-Notes-into-Obsidian-Markdown-Cleanup-Hotkey/archive/refs/heads/main.zip) |
