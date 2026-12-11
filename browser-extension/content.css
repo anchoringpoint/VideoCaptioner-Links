@@ -102,19 +102,25 @@ body[data-theme="dark"] #vcl-copy-control {
 #vcl-copy-control .vcl-secondary { min-width: 82px; }
 #vcl-copy-control .vcl-secondary[data-copied] { color: var(--vcl-text); background: var(--vcl-hover); }
 #vcl-copy-control .vcl-more > summary { width: 32px; padding: 0; }
-#vcl-copy-control.vcl-compact .vcl-toolbar { gap: 4px; }
-#vcl-copy-control.vcl-compact .vcl-toolbar > button {
-  min-width: 0;
-  width: 38px;
-  padding: 0;
-  font-size: 0;
+#vcl-copy-control.vcl-vertical .vcl-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 6px;
+  width: 100%;
 }
-#vcl-copy-control.vcl-compact .vcl-toolbar > button::before { font-size: 12px; }
-#vcl-copy-control.vcl-compact .vcl-primary::before { content: "AI" / ""; }
-#vcl-copy-control.vcl-compact .vcl-secondary::before { content: "复制" / ""; }
-#vcl-copy-control.vcl-compact .vcl-secondary[data-copied]::before { content: "✓" / ""; }
-#vcl-copy-control.vcl-compact .vcl-status-line { flex-wrap: wrap; gap: 2px; }
-#vcl-copy-control.vcl-compact .vcl-status-text { width: 100%; }
+#vcl-copy-control.vcl-vertical .vcl-toolbar > button {
+  min-width: 0;
+  width: 100%;
+  min-height: 32px;
+  height: auto;
+  padding: 5px 4px;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.2;
+}
+#vcl-copy-control.vcl-vertical .vcl-status-line { flex-wrap: wrap; gap: 2px; }
+#vcl-copy-control.vcl-vertical .vcl-status-text { width: 100%; }
 #vcl-copy-control :is(.vcl-secondary:hover:enabled, .vcl-more > summary:hover, details[open] > summary) {
   background: var(--vcl-hover);
 }

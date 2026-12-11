@@ -1,5 +1,5 @@
 (() => {
-  const LABEL = "复制字幕";
+  const LABEL = "复制视频字幕";
   const BACKGROUND_REPLY_TIMEOUT_MS = 28_000;
   const WATCH_LATER_ITEM = ".action-list-item-wrap, .actionlist-item-inner";
   const root = document.createElement("div");
@@ -14,7 +14,7 @@
   copy.className = "vcl-secondary";
   const summarize = document.createElement("button");
   summarize.type = "button";
-  summarize.textContent = "直接用 AI 总结";
+  summarize.textContent = "用 AI 总结";
   summarize.className = "vcl-primary";
   const more = document.createElement("details");
   more.className = "vcl-more";
@@ -146,7 +146,7 @@
   const biliHeaderSelector = ".video-info-container, #viewbox_report";
   const biliAnchorSelector = `${biliHeaderSelector}, #playerWrap`;
   const collectionSelector = "#multi_page, .video-pod, .action-list-item-wrap";
-  summarize.title = "直接用 AI 总结";
+  summarize.title = summarize.textContent;
   copy.title = LABEL;
   void chrome.storage.local.get("aiSummaryPlatform").then(settings => {
     if (vclAiPlatforms.has(settings.aiSummaryPlatform)) aiPlatform = settings.aiSummaryPlatform;
@@ -374,54 +374,20 @@
     }
   }
 
-  function playerHeaderPlacement(info, box) {
-    const title = info.querySelector("h1");
-    const titleBox = title?.getBoundingClientRect();
-    if (!titleBox?.width || titleBox.left < box.left - 8) return null;
-    const width = 256;
-    const left = Math.floor(Math.min(box.right, innerWidth - 8)) - width;
-    const top = Math.round(titleBox.top) - 2;
-    if (titleBox.right + 12 > left || top + 54 > box.bottom) return null;
-    const metadata = info.querySelector(".video-info-meta");
-    if (metadata) {
-      const range = document.createRange();
-      const overlaps = rect => rect.width && rect.right > left - 8 && rect.left < left + width
-        && rect.top < top + 54 && rect.bottom > top;
-      const text = document.createTreeWalker(metadata, NodeFilter.SHOW_TEXT);
-      while (text.nextNode()) {
-        if (!text.currentNode.textContent.trim()) continue;
-        range.selectNodeContents(text.currentNode);
-        if (Array.from(range.getClientRects()).some(overlaps)) return null;
-      }
-      if (Array.from(metadata.querySelectorAll("img, svg, button")).some(node =>
-        overlaps(node.getBoundingClientRect()))) return null;
-    }
-    return {left, top, width};
-  }
-
   function placeControls(anchor, site) {
     // Never insert siblings into the site's application tree. It may still be reconciling server markup.
     const box = anchor?.getBoundingClientRect();
     const anchored = Boolean(box?.width && box.height && box.left < innerWidth - 8 && box.right > 8);
     const width = anchored ? Math.min(280, Math.floor(box.left) - 16) : 0;
-    const beside = width >= 250;
     let placement;
-    let compact = false;
     if (anchored && site === "bilibili") {
-      const hasHeader = anchor.matches(biliHeaderSelector);
-      const playerTop = hasHeader ? box.bottom : box.top;
-      if (beside) {
-        placement = {left: Math.round(box.left) - width - 8, top: Math.round(playerTop), width};
-      } else {
-        placement = hasHeader ? playerHeaderPlacement(anchor, box) : null;
-        if (!placement && width >= 44) {
-          compact = true;
-          const compactWidth = Math.min(86, width);
-          placement = {left: Math.floor(box.left) - compactWidth - 8,
-            top: Math.round(playerTop), width: compactWidth};
-        }
+      if (width >= 44) {
+        const columnWidth = Math.min(112, width);
+        const playerTop = anchor.matches(biliHeaderSelector) ? box.bottom : box.top;
+        placement = {left: Math.floor(box.left) - columnWidth - 8,
+          top: Math.round(playerTop), width: columnWidth};
       }
-    } else if (beside) {
+    } else if (width >= 250) {
       placement = {left: Math.round(box.left) - width - 8, top: Math.round(box.top), width};
     } else if (anchored && site === "youtube") {
       const left = Math.max(8, Math.round(box.left));
@@ -432,7 +398,7 @@
     root.hidden = Boolean(document.fullscreenElement) || Boolean(site && !placement)
       || Boolean(placement && (placement.top + 32 <= 0 || placement.top >= innerHeight));
     root.classList.toggle("vcl-floating", !site && !placement);
-    root.classList.toggle("vcl-compact", compact);
+    root.classList.toggle("vcl-vertical", site === "bilibili");
     if (placement) {
       root.style.left = `${placement.left}px`;
       root.style.top = `${placement.top}px`;
