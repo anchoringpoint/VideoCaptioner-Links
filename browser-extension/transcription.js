@@ -146,26 +146,30 @@
 
   async function start(tabId, video, queued, checkedPart, requestedLanguage, modelSource) {
     if (starting) return {busy: true};
-    const task = {id: queued?.id ?? crypto.randomUUID(), tabId, url: video.url, canceled: false};
+    const task = {id: queued?.id ?? crypto.randomUUID(), tabId, url: video.url,
+      controller: new AbortController(), canceled: false};
     starting = task;
     try {
       await closing;
       if (await jobStatus()) return {busy: true};
-      await showState(tabId, video.url, {phase: "resolving"});
+      const needsVideoInfo = video.site === "bilibili" && !checkedPart;
+      await showState(tabId, video.url, {phase: "resolving", step: needsVideoInfo ? "video-info" : undefined});
       const language = requestedLanguage ?? await languageFor();
       const cached = queued && await readSavedSubtitle(video.url, language);
       if (cached) return {ready: true, source: cached.source, degradedSegments: cached.degradedSegments};
       if (queued?.groupProbe && !checkedPart && !(queued.siteCheckedAt > Date.now() - 600_000)) {
         await new Promise(resolve => setTimeout(resolve, 1500 + Math.random() * 1500));
       }
-      const part = checkedPart ?? (video.site === "bilibili" ? await bilibiliPart(new URL(video.url)) : null);
+      const part = needsVideoInfo ? await bilibiliPart(new URL(video.url), task.controller.signal).catch(() => {
+        throw new Error("无法取得 B 站视频信息。请刷新视频页后重试。");
+      }) : checkedPart;
       const cacheKeys = part?.cacheKeys ?? [video.url];
       const canonicalUrl = cacheKeys.find(url => url.includes("/video/BV")) ?? cacheKeys[0];
       const source = requestedLanguage ? "manual" : language;
       const draftKey = `${requestedLanguage ? "manual:" : ""}${language}:${part?.cid ?? ""}:${canonicalUrl}`;
       const legacyDraftKey = !requestedLanguage && language === "auto"
         ? `${video.site === "bilibili" ? "zh" : "en"}:${part?.cid ?? ""}:${canonicalUrl}` : undefined;
-      if (part && !checkedPart && !(queued?.siteCheckedAt > Date.now() - 600_000)) {
+      if (part && !checkedPart && !requestedLanguage && !(queued?.siteCheckedAt > Date.now() - 600_000)) {
         const subtitles = await readBilibiliSubtitles(part);
         if (subtitles) {
           await saveSubtitle(cacheKeys, "site", subtitles);
@@ -176,6 +180,7 @@
         ? await chrome.storage.local.get("backgroundTranscriptionMode").catch(() => ({})) : {};
       const lowUsage = Boolean(queued) && backgroundTranscriptionMode !== "fast";
       if (task.canceled) return {canceled: true};
+      if (needsVideoInfo) await showState(tabId, video.url, {phase: "resolving"});
       const media = part ? await bilibiliAudio(part, lowUsage) : await youtubeAudio(tabId, video);
       if (task.canceled) return {canceled: true};
       await ensureJobPage();
@@ -205,7 +210,10 @@
     const matches = otherUrl => navigating ? otherUrl !== url : otherUrl === url;
     const lookup = subtitleLookups.get(tabId);
     if (lookup && matches(lookup.url)) lookup.controller.abort();
-    if (starting?.tabId === tabId && matches(starting.url)) starting.canceled = true;
+    if (starting?.tabId === tabId && matches(starting.url)) {
+      starting.canceled = true;
+      starting.controller?.abort();
+    }
     const changed = await serialQueue(async () => {
       const waiting = await readPriorities();
       const remaining = waiting.filter(request => request.tabId !== tabId || !matches(request.video.url));
@@ -545,24 +553,25 @@
     if (status.saved && !language) return status;
     let part;
     let subtitleTimedOut = false;
-    if (video.site === "bilibili") {
-      part = await bilibiliPart(new URL(video.url), signal);
-      if (!language) {
-        const subtitles = await readBilibiliSubtitles(part, signal).catch(error => {
-          signal.throwIfAborted();
-          if (error.name !== "TimeoutError") throw error;
-          subtitleTimedOut = true;
-          return null;
-        });
+    if (video.site === "bilibili" && !language) {
+      part = await bilibiliPart(new URL(video.url), signal).catch(() => {
         signal.throwIfAborted();
-        if (subtitles) {
-          void saveSubtitle(part.cacheKeys, "site", subtitles)
-            .catch(error => console.warn("VideoCaptioner subtitle cache:", error));
-          return {saved: {...subtitles, source: "site"}};
-        }
-        status = await subtitleStatus(video);
-        if (status.saved) return status;
+        throw new Error("无法取得 B 站视频信息。请刷新视频页后重试。");
+      });
+      const subtitles = await readBilibiliSubtitles(part, signal).catch(error => {
+        signal.throwIfAborted();
+        if (error.name !== "TimeoutError") throw error;
+        subtitleTimedOut = true;
+        return null;
+      });
+      signal.throwIfAborted();
+      if (subtitles) {
+        void saveSubtitle(part.cacheKeys, "site", subtitles)
+          .catch(error => console.warn("VideoCaptioner subtitle cache:", error));
+        return {saved: {...subtitles, source: "site"}};
       }
+      status = await subtitleStatus(video);
+      if (status.saved) return status;
     }
     const result = await serialQueue(async () => {
       signal.throwIfAborted();

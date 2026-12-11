@@ -724,6 +724,7 @@
       error: message.message,
     }[jobPhase] ?? "";
     const step = {
+      "video-info": "正在获取当前视频信息…",
       decoding: "正在解码已下载的音轨…", loading: "正在加载本地语音模型…", recognizing: "正在识别语音…",
       resuming: "正在从已保存的片段继续…", cooling: "低占用等待…",
     }[message.step];
@@ -779,7 +780,9 @@
     const request = new AbortController();
     activeRequest = request;
     offerTranscription = true;
-    showJob({phase: video.site === "bilibili" && !language ? "checking" : "resolving"});
+    const bili = video.site === "bilibili";
+    showJob({phase: bili && !language ? "checking" : "resolving",
+      step: bili && language ? "video-info" : undefined});
     let result;
     let timer;
     try {
