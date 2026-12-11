@@ -35,14 +35,22 @@
   retrySummary.textContent = "重新转录";
   const languages = document.createElement("div");
   languages.className = "vcl-panel vcl-menu";
+  const recovery = document.createElement("div");
+  recovery.className = "vcl-recovery";
+  recovery.hidden = true;
   const retryRead = document.createElement("button");
   retryRead.type = "button";
-  retryRead.textContent = "重试读取站内字幕";
-  retryRead.hidden = true;
+  retryRead.textContent = "重读站内字幕";
   retryRead.addEventListener("click", event => {
     if (event.isTrusted) retrySubtitles();
   });
-  languages.append(retryRead);
+  const retryAudio = document.createElement("button");
+  retryAudio.type = "button";
+  retryAudio.textContent = "用语音生成字幕";
+  retryAudio.addEventListener("click", event => {
+    if (event.isTrusted) retrySubtitles("auto");
+  });
+  recovery.append(retryRead, retryAudio);
   for (const [language, label] of [["auto", "自动识别"], ["zh", "中文"], ["ja", "日语"], ["en", "英语"]]) {
     const button = document.createElement("button");
     button.type = "button";
@@ -131,7 +139,7 @@
   menu.append(notes, batchSpace, copyLink);
   statusText.append(status, metrics);
   statusLine.append(statusText, retry, cancel);
-  root.append(toolbar, statusLine, progress, modelCard);
+  root.append(toolbar, statusLine, recovery, progress, modelCard);
 
   let displayedKey = "";
   let watchLaterSelection;
@@ -226,19 +234,20 @@
   }
 
   function updateRetry() {
-    const failed = failedAction?.key === currentVideo()?.key && Boolean(failedAction);
-    retrySummary.textContent = failed ? "重试或转录" : "重新转录";
-    retryRead.hidden = !failed || currentVideo()?.site !== "bilibili";
-    retry.hidden = copy.disabled || (!recordedSubtitle && !failed);
+    const video = currentVideo();
+    const failed = Boolean(failedAction && failedAction.key === video?.key);
+    recovery.hidden = copy.disabled || !failed;
+    retryRead.hidden = video?.site !== "bilibili";
+    retry.hidden = copy.disabled || failed || !recordedSubtitle;
     if (retry.hidden) retry.open = false;
     for (const button of notes.querySelectorAll("button")) button.disabled = copy.disabled;
   }
 
   function retrySubtitles(language) {
     const video = currentVideo();
-    if (retry.hidden || !video) return;
-    if (failedAction?.key === video.key) pendingAction = failedAction;
-    else if (recordedSubtitle?.key !== video.key) return;
+    if (copy.disabled || !video) return;
+    if (!recovery.hidden && failedAction?.key === video.key) pendingAction = failedAction;
+    else if (retry.hidden || recordedSubtitle?.key !== video.key) return;
     dismiss(retry);
     void startTranscription(video, language);
   }
@@ -770,7 +779,7 @@
     const request = new AbortController();
     activeRequest = request;
     offerTranscription = true;
-    showJob({phase: video.site === "bilibili" ? "checking" : "resolving"});
+    showJob({phase: video.site === "bilibili" && !language ? "checking" : "resolving"});
     let result;
     let timer;
     try {
