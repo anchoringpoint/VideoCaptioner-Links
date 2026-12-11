@@ -544,10 +544,16 @@
     signal.throwIfAborted();
     if (status.saved && !language) return status;
     let part;
+    let subtitleTimedOut = false;
     if (video.site === "bilibili") {
       part = await bilibiliPart(new URL(video.url), signal);
       if (!language) {
-        const subtitles = await readBilibiliSubtitles(part, signal);
+        const subtitles = await readBilibiliSubtitles(part, signal).catch(error => {
+          signal.throwIfAborted();
+          if (error.name !== "TimeoutError") throw error;
+          subtitleTimedOut = true;
+          return null;
+        });
         signal.throwIfAborted();
         if (subtitles) {
           void saveSubtitle(part.cacheKeys, "site", subtitles)
@@ -575,7 +581,7 @@
         await savePriorities(requests.filter(request => request.tabId !== tabId));
         signal.throwIfAborted();
       }
-      return {priority: true};
+      return {priority: true, subtitleTimedOut};
     });
     if (result.priority) void runQueue().catch(() => {});
     return result;

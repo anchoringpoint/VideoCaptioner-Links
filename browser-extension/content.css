@@ -187,6 +187,10 @@ body[data-theme="dark"] #vcl-copy-control {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#vcl-copy-control .vcl-status-text.vcl-error-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 #vcl-copy-control .vcl-status-text span:not(:empty) + span:not(:empty)::before { content: " · "; }
 #vcl-copy-control :is(.vcl-retry > summary, .vcl-text-button) {
   flex: none;

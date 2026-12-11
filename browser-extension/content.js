@@ -35,15 +35,20 @@
   retrySummary.textContent = "重新转录";
   const languages = document.createElement("div");
   languages.className = "vcl-panel vcl-menu";
+  const retryRead = document.createElement("button");
+  retryRead.type = "button";
+  retryRead.textContent = "重试读取站内字幕";
+  retryRead.hidden = true;
+  retryRead.addEventListener("click", event => {
+    if (event.isTrusted) retrySubtitles();
+  });
+  languages.append(retryRead);
   for (const [language, label] of [["auto", "自动识别"], ["zh", "中文"], ["ja", "日语"], ["en", "英语"]]) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
     button.addEventListener("click", event => {
-      const video = currentVideo();
-      if (!event.isTrusted || retry.hidden || !video || recordedSubtitle?.key !== video.key) return;
-      dismiss(retry);
-      void startTranscription(video, language);
+      if (event.isTrusted) retrySubtitles(language);
     });
     languages.append(button);
   }
@@ -135,6 +140,7 @@
   let jobPhase;
   let recordedSubtitle;
   let pendingAction;
+  let failedAction;
   let modelLanguage;
   let aiPlatform = "deepseek";
   let scheduled = false;
@@ -220,9 +226,21 @@
   }
 
   function updateRetry() {
-    retry.hidden = copy.disabled || !recordedSubtitle;
+    const failed = failedAction?.key === currentVideo()?.key && Boolean(failedAction);
+    retrySummary.textContent = failed ? "重试或转录" : "重新转录";
+    retryRead.hidden = !failed || currentVideo()?.site !== "bilibili";
+    retry.hidden = copy.disabled || (!recordedSubtitle && !failed);
     if (retry.hidden) retry.open = false;
     for (const button of notes.querySelectorAll("button")) button.disabled = copy.disabled;
+  }
+
+  function retrySubtitles(language) {
+    const video = currentVideo();
+    if (retry.hidden || !video) return;
+    if (failedAction?.key === video.key) pendingAction = failedAction;
+    else if (recordedSubtitle?.key !== video.key) return;
+    dismiss(retry);
+    void startTranscription(video, language);
   }
 
   function resetCopyFeedback() {
@@ -346,6 +364,7 @@
       jobPhase = undefined;
       recordedSubtitle = undefined;
       pendingAction = undefined;
+      failedAction = undefined;
       modelCard.hidden = true;
       root.insertBefore(progress, modelCard);
       modelLanguage = undefined;
@@ -658,6 +677,9 @@
 
   function showJob(message) {
     jobPhase = message.phase;
+    if (jobPhase === "error" && pendingAction) failedAction = pendingAction;
+    else if (jobPhase !== "error") failedAction = undefined;
+    statusText.classList.toggle("vcl-error-text", jobPhase === "error");
     if (jobPhase === "ready") rememberSubtitle(message, currentVideo());
     const foreground = ["resolving", "downloading", "processing"].includes(jobPhase);
     copy.disabled = foreground || ["checking", "priority", "queued", "model-needed"].includes(jobPhase);
@@ -683,7 +705,7 @@
     updateRetry();
     const text = {
       checking: "正在检查本机缓存和站内字幕…",
-      priority: "已优先安排，等待转录开始…",
+      priority: message.subtitleTimedOut ? "站内字幕读取超时，已安排本地转录…" : "已优先安排，等待转录开始…",
       resolving: "优先处理当前视频，正在查找音轨…",
       downloading: message.step === "model" ? "首次转录 · 正在下载语音模型…" : "优先转录 · 正在下载音轨…",
       queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
@@ -774,7 +796,7 @@
       showJob({phase: "queued", running: result.queued === "running"});
       void loadLocalSubtitle(video);
     } else if (result?.priority) {
-      if (["checking", "resolving"].includes(jobPhase)) showJob({phase: "priority"});
+      if (["checking", "resolving"].includes(jobPhase)) showJob({phase: "priority", subtitleTimedOut: result.subtitleTimedOut});
     } else if (result?.canceled) {
       showJob({phase: "canceled", message: result.message ?? "本次读取已结束，可以重试。"});
     } else if (["checking", "resolving"].includes(jobPhase)) {
