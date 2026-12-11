@@ -61,15 +61,6 @@ body[data-theme="dark"] #vcl-copy-control {
   max-width: calc(100vw - 24px);
 }
 
-.vcl-toolbar-slot {
-  display: block;
-  min-height: 72px;
-}
-
-@media (max-width: 280px) {
-  .vcl-toolbar-slot { min-height: 110px; }
-}
-
 #vcl-copy-control .vcl-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -111,6 +102,19 @@ body[data-theme="dark"] #vcl-copy-control {
 #vcl-copy-control .vcl-secondary { min-width: 82px; }
 #vcl-copy-control .vcl-secondary[data-copied] { color: var(--vcl-text); background: var(--vcl-hover); }
 #vcl-copy-control .vcl-more > summary { width: 32px; padding: 0; }
+#vcl-copy-control.vcl-compact .vcl-toolbar { gap: 4px; }
+#vcl-copy-control.vcl-compact .vcl-toolbar > button {
+  min-width: 0;
+  width: 38px;
+  padding: 0;
+  font-size: 0;
+}
+#vcl-copy-control.vcl-compact .vcl-toolbar > button::before { font-size: 12px; }
+#vcl-copy-control.vcl-compact .vcl-primary::before { content: "AI" / ""; }
+#vcl-copy-control.vcl-compact .vcl-secondary::before { content: "复制" / ""; }
+#vcl-copy-control.vcl-compact .vcl-secondary[data-copied]::before { content: "✓" / ""; }
+#vcl-copy-control.vcl-compact .vcl-status-line { flex-wrap: wrap; gap: 2px; }
+#vcl-copy-control.vcl-compact .vcl-status-text { width: 100%; }
 #vcl-copy-control :is(.vcl-secondary:hover:enabled, .vcl-more > summary:hover, details[open] > summary) {
   background: var(--vcl-hover);
 }

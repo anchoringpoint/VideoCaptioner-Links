@@ -138,12 +138,16 @@
   let modelLanguage;
   let aiPlatform = "deepseek";
   let scheduled = false;
+  let needsRefresh = false;
   let playerAnchor;
+  let activeSite;
   let copyFeedback;
-  const playerResize = new ResizeObserver(scheduleRefresh);
-  const toolbarSlot = document.createElement("div");
-  toolbarSlot.className = "vcl-toolbar-slot";
-  toolbarSlot.setAttribute("aria-hidden", "true");
+  const playerResize = new ResizeObserver(schedulePlacement);
+  const biliHeaderSelector = ".video-info-container, #viewbox_report";
+  const biliAnchorSelector = `${biliHeaderSelector}, #playerWrap`;
+  const collectionSelector = "#multi_page, .video-pod, .action-list-item-wrap";
+  summarize.title = "直接用 AI 总结";
+  copy.title = LABEL;
   void chrome.storage.local.get("aiSummaryPlatform").then(settings => {
     if (vclAiPlatforms.has(settings.aiSummaryPlatform)) aiPlatform = settings.aiSummaryPlatform;
   }).catch(() => {});
@@ -320,7 +324,6 @@
   }
 
   function refresh() {
-    scheduled = false;
     const video = currentVideo();
     const page = watchLaterSelection ? {site: "bilibili", watchLater: true} : video;
     const listPage = vclCollectionPage(location.href);
@@ -355,7 +358,7 @@
       if (video) void loadLocalSubtitle(video);
     }
     const anchor = page && (page.site === "bilibili"
-      ? document.querySelector(".video-info-container, #viewbox_report") ?? document.querySelector("#playerWrap")
+      ? document.querySelector(biliHeaderSelector) ?? document.querySelector("#playerWrap")
       : document.querySelector("ytd-watch-flexy #player, ytd-watch-flexy #player-container-outer, ytd-player"));
     if (anchor !== playerAnchor) {
       playerResize.disconnect();
@@ -363,10 +366,10 @@
       playerAnchor = anchor;
     }
     if (page || (listPage && !more.hidden)) {
-      placeControls(anchor, page?.site);
+      activeSite = page?.site;
+      placeControls(anchor, activeSite);
     }
     else {
-      toolbarSlot.remove();
       root.remove();
     }
   }
@@ -397,30 +400,25 @@
   }
 
   function placeControls(anchor, site) {
-    // Mount outside the site's player tree. Bilibili reconciles its initial markup after document_idle.
-    if (root.parentNode !== document.body) document.body.append(root);
+    // Never insert siblings into the site's application tree. It may still be reconciling server markup.
     const box = anchor?.getBoundingClientRect();
     const anchored = Boolean(box?.width && box.height && box.left < innerWidth - 8 && box.right > 8);
     const width = anchored ? Math.min(280, Math.floor(box.left) - 16) : 0;
     const beside = width >= 250;
     let placement;
-    let useSlot = false;
+    let compact = false;
     if (anchored && site === "bilibili") {
-      const hasHeader = anchor.matches(".video-info-container, #viewbox_report");
+      const hasHeader = anchor.matches(biliHeaderSelector);
       const playerTop = hasHeader ? box.bottom : box.top;
       if (beside) {
         placement = {left: Math.round(box.left) - width - 8, top: Math.round(playerTop), width};
       } else {
         placement = hasHeader ? playerHeaderPlacement(anchor, box) : null;
-        if (!placement) {
-          useSlot = true;
-          // Reserve space in the page while keeping the interactive controls outside the site's player tree.
-          if (hasHeader && anchor.nextElementSibling !== toolbarSlot) anchor.after(toolbarSlot);
-          if (!hasHeader && anchor.previousElementSibling !== toolbarSlot) anchor.before(toolbarSlot);
-          const slotBox = toolbarSlot.getBoundingClientRect();
-          const left = Math.max(8, Math.round(slotBox.left));
-          const slotWidth = Math.min(256, Math.floor(slotBox.right) - left, innerWidth - left - 8);
-          if (slotWidth > 0) placement = {left, top: Math.ceil(slotBox.top) + 4, width: slotWidth};
+        if (!placement && width >= 44) {
+          compact = true;
+          const compactWidth = Math.min(86, width);
+          placement = {left: Math.floor(box.left) - compactWidth - 8,
+            top: Math.round(playerTop), width: compactWidth};
         }
       }
     } else if (beside) {
@@ -429,11 +427,12 @@
       const left = Math.max(8, Math.round(box.left));
       placement = {left, top: Math.round(box.bottom) + 8, width: Math.min(256, innerWidth - left - 8, box.width)};
     }
-    if (!useSlot) toolbarSlot.remove();
+    if (root.parentNode !== document.body) document.body.append(root);
     // Video controls scroll with their page anchor, including when the site docks the player.
     root.hidden = Boolean(document.fullscreenElement) || Boolean(site && !placement)
       || Boolean(placement && (placement.top + 32 <= 0 || placement.top >= innerHeight));
     root.classList.toggle("vcl-floating", !site && !placement);
+    root.classList.toggle("vcl-compact", compact);
     if (placement) {
       root.style.left = `${placement.left}px`;
       root.style.top = `${placement.top}px`;
@@ -501,9 +500,22 @@
   }).observe(statusText, {childList: true, subtree: true, characterData: true});
 
   function scheduleRefresh() {
+    needsRefresh = true;
+    schedulePlacement();
+  }
+
+  function schedulePlacement() {
     if (scheduled) return;
     scheduled = true;
-    requestAnimationFrame(refresh);
+    requestAnimationFrame(() => {
+      scheduled = false;
+      if (needsRefresh) {
+        needsRefresh = false;
+        refresh();
+      } else if (root.isConnected) {
+        placeControls(playerAnchor, activeSite);
+      }
+    });
   }
 
   function waitFor(find, milliseconds, signal) {
@@ -914,14 +926,27 @@
     void sendBackground({type: "vcl-cancel-transcription", url: video.url}).catch(() => {});
   }, {capture: true});
 
-  const observer = new MutationObserver(scheduleRefresh);
+  const observer = new MutationObserver(records => {
+    // Ignore the extension's own changes and unrelated recommendations, comments and animated controls.
+    for (const {target, addedNodes} of records) {
+      if (target === root || root.contains(target)) continue;
+      if (!playerAnchor?.isConnected && currentVideo()
+        || playerAnchor?.contains(target)
+        || activeSite === "bilibili" && (target.closest?.(collectionSelector)
+          || [...addedNodes].some(node => node.matches?.(`${collectionSelector}, ${biliAnchorSelector}`)
+            || node.querySelector?.(`${collectionSelector}, ${biliAnchorSelector}`)))) {
+        scheduleRefresh();
+        break;
+      }
+    }
+  });
   observer.observe(document.body, {childList: true, subtree: true});
   document.addEventListener("yt-navigate-finish", scheduleRefresh);
-  document.addEventListener("fullscreenchange", scheduleRefresh);
+  document.addEventListener("fullscreenchange", schedulePlacement);
   window.addEventListener("popstate", scheduleRefresh);
   window.addEventListener("hashchange", scheduleRefresh);
   window.navigation?.addEventListener("currententrychange", scheduleRefresh);
-  window.addEventListener("scroll", scheduleRefresh, {capture: true, passive: true});
-  window.addEventListener("resize", scheduleRefresh);
+  window.addEventListener("scroll", schedulePlacement, {capture: true, passive: true});
+  window.addEventListener("resize", schedulePlacement);
   refresh();
 })();
