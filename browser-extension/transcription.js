@@ -19,7 +19,7 @@
   let creatingJobPage;
   let clipboardOperations = 0;
   let queueOperations = Promise.resolve();
-  let syncOperations = Promise.resolve();
+  let syncOperations;
   let modelOperations = Promise.resolve();
 
   const videoUrl = value => vclVideoPage(value)?.url ?? null;
@@ -160,8 +160,8 @@
       if (queued?.groupProbe && !checkedPart && !(queued.siteCheckedAt > Date.now() - 600_000)) {
         await new Promise(resolve => setTimeout(resolve, 1500 + Math.random() * 1500));
       }
-      const part = needsVideoInfo ? await bilibiliPart(new URL(video.url), task.controller.signal).catch(() => {
-        throw new Error("无法取得 B 站视频信息。请刷新视频页后重试。");
+      const part = needsVideoInfo ? await bilibiliPart(new URL(video.url), task.controller.signal, queued).catch(error => {
+        throw new Error(`无法取得 B 站视频信息。${bilibiliRequestProblem(error)}`);
       }) : checkedPart;
       const cacheKeys = part?.cacheKeys ?? [video.url];
       const canonicalUrl = cacheKeys.find(url => url.includes("/video/BV")) ?? cacheKeys[0];
@@ -170,7 +170,9 @@
       const legacyDraftKey = !requestedLanguage && language === "auto"
         ? `${video.site === "bilibili" ? "zh" : "en"}:${part?.cid ?? ""}:${canonicalUrl}` : undefined;
       if (part && !checkedPart && !requestedLanguage && !(queued?.siteCheckedAt > Date.now() - 600_000)) {
-        const subtitles = await readBilibiliSubtitles(part);
+        const subtitles = await readBilibiliSubtitles(part, task.controller.signal).catch(error => {
+          throw new Error(`无法读取站内字幕。${bilibiliRequestProblem(error)}`);
+        });
         if (subtitles) {
           await saveSubtitle(cacheKeys, "site", subtitles);
           return {ready: true, source: "site"};
@@ -181,7 +183,9 @@
       const lowUsage = Boolean(queued) && backgroundTranscriptionMode !== "fast";
       if (task.canceled) return {canceled: true};
       if (needsVideoInfo) await showState(tabId, video.url, {phase: "resolving"});
-      const media = part ? await bilibiliAudio(part, lowUsage) : await youtubeAudio(tabId, video);
+      const media = part ? await bilibiliAudio(part, lowUsage).catch(error => {
+        throw new Error(`无法获取 B 站音轨地址。${bilibiliRequestProblem(error)}`);
+      }) : await youtubeAudio(tabId, video);
       if (task.canceled) return {canceled: true};
       await ensureJobPage();
       if (!queued && !modelSource) {
@@ -554,9 +558,9 @@
     let part;
     let subtitleTimedOut = false;
     if (video.site === "bilibili" && !language) {
-      part = await bilibiliPart(new URL(video.url), signal).catch(() => {
+      part = await bilibiliPart(new URL(video.url), signal).catch(error => {
         signal.throwIfAborted();
-        throw new Error("无法取得 B 站视频信息。请刷新视频页后重试。");
+        throw new Error(`无法取得 B 站视频信息。${bilibiliRequestProblem(error)}`);
       });
       const subtitles = await readBilibiliSubtitles(part, signal).catch(error => {
         signal.throwIfAborted();
@@ -624,6 +628,7 @@
   function queueItem(entry, automatic = false) {
     return {
       id: crypto.randomUUID(), url: entry.url, urls: entry.urls,
+      cid: entry.cid, author: entry.author, description: entry.description,
       title: typeof entry.title === "string" ? entry.title.slice(0, 400) : entry.url,
       status: "queued", automatic, collectionTask: entry.collectionTask === true,
     };
@@ -681,7 +686,8 @@
   }
 
   function syncWatchLater() {
-    const result = syncOperations.then(async () => {
+    if (syncOperations) return syncOperations;
+    const result = (async () => {
       let items;
       try {
         items = await readWatchLater();
@@ -737,6 +743,19 @@
               queue.push(item);
             } else {
               previous.urls = entry.urls;
+              if (entry.cid) {
+                if (!previous.cid && previous.automatic && previous.status === "error"
+                    && previous.message?.startsWith("无法取得 B 站视频信息。")) {
+                  delete previous.failures;
+                  delete previous.retryAt;
+                  updateTask(previous, "queued");
+                }
+                previous.cid = entry.cid;
+                previous.author = entry.author;
+                previous.description = entry.description;
+              } else {
+                delete previous.cid;
+              }
               if (previous.status === "ready" && !source) updateTask(previous, "queued");
               if (source && ["ready", "canceled", "error", "queued", "model-required"].includes(previous.status)) {
                 updateTask(previous, "ready");
@@ -767,8 +786,8 @@
         await chrome.storage.local.set(stored);
         return {items, queue, automatic, sync: stored.watchLaterSync};
       });
-    });
-    syncOperations = result.catch(() => {});
+    })().finally(() => { syncOperations = undefined; });
+    syncOperations = result;
     void result.then(() => runQueue(), () => runQueue()).catch(() => {});
     return result;
   }
@@ -815,7 +834,9 @@
     if (details.method !== "POST" || details.statusCode < 200 || details.statusCode >= 300
       || details.initiator !== "https://www.bilibili.com"
       || !/^\/x\/v2\/history\/toview\/(add|del|clear)\/?$/.test(new URL(details.url).pathname)) return;
-    void syncWatchLater().catch(() => {});
+    const currentSync = syncOperations;
+    if (currentSync) void currentSync.then(syncWatchLater, syncWatchLater).catch(() => {});
+    else void syncWatchLater().catch(() => {});
   }, {urls: ["https://api.bilibili.com/x/v2/history/toview/*"], types: ["xmlhttprequest"]});
 
   chrome.alarms.onAlarm.addListener(alarm => {

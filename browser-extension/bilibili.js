@@ -25,7 +25,7 @@ async function readJson(url, credentials = "omit", cache = "default", signal) {
     redirect: "error",
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  if (!response.ok) throw new Error("B 站暂时无法提供视频数据。");
+  if (!response.ok) throw new Error(`B 站接口返回 HTTP ${response.status}。`);
   return response.json();
 }
 
@@ -33,7 +33,10 @@ async function apiData(path, query, credentials, signal) {
   const url = new URL(path, API);
   url.search = new URLSearchParams(query);
   const result = await readJson(url, credentials, undefined, signal);
-  if (result.code !== 0 || !result.data) throw new Error("B 站暂时无法提供视频资料。");
+  if (result.code !== 0 || !result.data) {
+    const code = Number.isInteger(result.code) ? `（代码 ${result.code}）` : "";
+    throw new Error(`B 站未返回所需数据${code}。`);
+  }
   return result.data;
 }
 
@@ -59,7 +62,13 @@ function pickSubtitle(tracks) {
     ?? available[0];
 }
 
-async function bilibiliPart(pageUrl, signal) {
+function bilibiliRequestProblem(error) {
+  if (error.name === "TimeoutError") return "请求超时。";
+  if (error.name === "TypeError") return "连接失败，请检查网络后重试。";
+  return error.message || "请求失败。";
+}
+
+async function bilibiliPart(pageUrl, signal, listEntry) {
   const match = /^\/video\/(BV[0-9A-Za-z]+|av[0-9]+)\/?$/.exec(pageUrl.pathname);
   if (!match || pageUrl.origin !== "https://www.bilibili.com") {
     throw new Error("请在 B 站视频播放页使用。");
@@ -68,6 +77,11 @@ async function bilibiliPart(pageUrl, signal) {
   const id = match[1];
   const query = id.startsWith("BV") ? {bvid: id} : {aid: id.slice(2)};
   const pageNumber = Number(pageUrl.searchParams.get("p") || 1);
+  signal?.throwIfAborted();
+  if (listEntry?.url === pageUrl.href && Number.isSafeInteger(listEntry.cid) && listEntry.cid > 0) {
+    return {query, cid: listEntry.cid, title: listEntry.title, author: listEntry.author,
+      description: listEntry.description, video: {}, pageNumber, cacheKeys: listEntry.urls ?? [pageUrl.href]};
+  }
   const video = await apiData("/x/web-interface/view", query, undefined, signal).catch(async () => {
     signal?.throwIfAborted();
     const pages = await apiData("/x/player/pagelist", query, undefined, signal);
@@ -182,7 +196,7 @@ async function readWatchLater() {
     const ids = [item.bvid, `av${item.aid}`].filter(id => /^(?:BV[0-9A-Za-z]+|av[1-9]\d*)$/.test(id ?? ""));
     if (!ids.length) continue;
     let pages = Array.isArray(item.pages) ? item.pages : [];
-    const partCount = Number(item.videos);
+    const partCount = Number(item.videos ?? item.count);
     if (Number.isSafeInteger(partCount) && partCount > pages.length) {
       const known = new Map(pages.map(part => [Number(part.page), part]));
       pages = Array.from({length: partCount}, (_, index) => known.get(index + 1) ?? {page: index + 1});
@@ -194,10 +208,14 @@ async function readWatchLater() {
       const urls = ids.map(id => `https://www.bilibili.com/video/${id}/${number > 1 ? `?p=${number}` : ""}`);
       const [url] = urls;
       const title = typeof item.title === "string" && item.title ? item.title : ids[0];
+      const cid = Number(part.cid ?? (number === 1 && partCount === 1 ? item.cid : undefined));
       entries.set(url, {
         url, urls,
         title: pages.length > 1 ? `${title} · P${number} ${part.part || ""}`.trim() : title,
         duration: part.duration || (pages.length === 1 && item.duration) || 0,
+        cid: Number.isSafeInteger(cid) && cid > 0 ? cid : undefined,
+        author: typeof item.owner?.name === "string" ? item.owner.name.slice(0, 200) : undefined,
+        description: typeof item.desc === "string" ? item.desc.slice(0, 7000) : undefined,
       });
     }
   }
