@@ -114,9 +114,9 @@ async function bilibiliAudio(part, lowUsage = false) {
       ? (Number(a.bandwidth) || Infinity) - (Number(b.bandwidth) || Infinity)
       : b.bandwidth - a.bandwidth);
   const urls = [];
-  for (const track of tracks) {
+  for (const track of tracks.slice(0, 4)) {
     const mirrors = track.backupUrl ?? track.backup_url;
-    for (const value of [track.baseUrl ?? track.base_url, ...(Array.isArray(mirrors) ? mirrors : [])]) {
+    for (const value of [track.baseUrl ?? track.base_url, ...(Array.isArray(mirrors) ? mirrors.slice(0, 4) : [])]) {
       if (typeof value !== "string") continue;
       try {
         const url = new URL(value, API);
@@ -128,7 +128,6 @@ async function bilibiliAudio(part, lowUsage = false) {
         // Ignore unusable mirrors.
       }
     }
-    if (urls.length) break;
   }
   if (!urls.length) throw new Error("B 站未提供可下载的音轨，请确认视频在站内可播放。");
   return {urls: [...new Set(urls)], title, author, description, type: "audio/mp4"};

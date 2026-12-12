@@ -813,7 +813,8 @@
       const queue = await readQueue();
       const retry = queue.filter(task => task.automatic && task.status === "error"
         && (task.message === PARTIAL_TRANSCRIPTION_MESSAGE
-          || /^无法读取站内字幕。(?:连接失败|请求超时)/.test(task.message)));
+          || /^无法读取站内字幕。(?:连接失败|请求超时)/.test(task.message)
+          || task.message === "无法连接音轨下载服务器，请检查网络后重试。"));
       const resumed = wakeModelTasks(queue, updateTask);
       if (!retry.length && !resumed) return;
       for (const task of retry) {

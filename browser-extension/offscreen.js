@@ -115,9 +115,9 @@ async function downloadTrack(job, url) {
   signal.throwIfAborted();
   signal.addEventListener("abort", abort, {once: true});
   let timer;
-  const resetTimeout = () => {
+  const resetTimeout = milliseconds => {
     clearTimeout(timer);
-    timer = setTimeout(() => connection.abort(new Error("音轨下载超时，请检查网络后重试。")), 45_000);
+    timer = setTimeout(() => connection.abort(new Error("音轨下载超时，请检查网络后重试。")), milliseconds);
   };
   let total;
   let received = 0;
@@ -125,12 +125,13 @@ async function downloadTrack(job, url) {
   const parts = [];
   try {
     do {
-      resetTimeout();
+      resetTimeout(12_000);
       const response = await fetch(url, {
         credentials: "omit", redirect: "error", cache: "no-store",
         headers: {Range: `bytes=${received}-`}, signal: connection.signal,
       });
       if (!response.ok || !response.body) throw new Error(`音轨下载失败（HTTP ${response.status}）。`);
+      resetTimeout(45_000);
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
       if (response.status === 206) {
         if (!range || Number(range[1]) !== received || (total && total !== Number(range[3]))) {
@@ -151,7 +152,7 @@ async function downloadTrack(job, url) {
         const {done, value} = await reader.read();
         if (done) break;
         if (received + value.byteLength > MAX_AUDIO_DOWNLOAD_BYTES) throw new Error(AUDIO_TOO_LARGE);
-        resetTimeout();
+        resetTimeout(45_000);
         parts.push(value);
         received += value.byteLength;
         if (performance.now() - lastUpdate >= 200) {
