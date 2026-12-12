@@ -136,6 +136,60 @@ async function vclYouTubeLaterRemove(item) {
   });
 }
 
+async function vclYouTubeLaterAddFromTab(tabId, videoId) {
+  const [reply] = await chrome.scripting.executeScript({
+    target: {tabId}, world: "MAIN", args: [videoId],
+    func: async id => {
+      const origin = "https://www.youtube.com";
+      if (location.origin !== origin || !/^[\w-]{11}$/.test(id)) return "无法确认当前 YouTube 页面或视频地址。";
+      const config = window.ytcfg;
+      const context = config?.get("INNERTUBE_CONTEXT");
+      if (config?.get("LOGGED_IN") === false) return "请先登录 YouTube，再添加到稍后再看。";
+      const cookies = new Map(document.cookie.split(/;\s*/).map(value => {
+        const equals = value.indexOf("=");
+        return [value.slice(0, equals), value.slice(equals + 1)];
+      }));
+      const primary = cookies.get("SAPISID") || cookies.get("__Secure-3PAPISID");
+      if (!primary) return "请先登录 YouTube，再添加到稍后再看。";
+      if (!context?.client) return "YouTube 页面仍在加载，请稍后重试。";
+      const now = Math.floor(Date.now() / 1000);
+      const sign = async (type, value) => {
+        const hash = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(`${now} ${value} ${origin}`));
+        const hex = [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+        return `${type} ${now}_${hex}`;
+      };
+      const candidates = [["SAPISIDHASH", primary], ["SAPISID1PHASH", cookies.get("__Secure-1PAPISID")],
+        ["SAPISID3PHASH", cookies.get("__Secure-3PAPISID")]];
+      const headers = {
+        authorization: (await Promise.all(candidates.filter(([, value]) => value).map(([type, value]) => sign(type, value)))).join(" "),
+        "content-type": "application/json",
+        "x-origin": origin,
+        "x-goog-authuser": String(config.get("SESSION_INDEX") ?? 0),
+        "x-youtube-client-name": String(config.get("INNERTUBE_CONTEXT_CLIENT_NAME") ?? 1),
+        "x-youtube-client-version": context.client.clientVersion,
+      };
+      const delegatedSession = config.get("DELEGATED_SESSION_ID");
+      if (delegatedSession) headers["x-goog-pageid"] = delegatedSession;
+      const url = new URL("/youtubei/v1/browse/edit_playlist?prettyPrint=false", origin);
+      const apiKey = config.get("INNERTUBE_API_KEY");
+      if (apiKey) url.searchParams.set("key", apiKey);
+      try {
+        const response = await fetch(url, {
+          method: "POST", headers, credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(8000),
+          body: JSON.stringify({context, playlistId: "WL", actions: [{action: "ACTION_ADD_VIDEO", addedVideoId: id}]}),
+        });
+        if (response.status === 401 || response.status === 403) return `YouTube 拒绝了当前登录状态（HTTP ${response.status}）。请在 YouTube 确认登录后重试。`;
+        if (!response.ok) return `YouTube 添加失败（HTTP ${response.status}）。`;
+        const result = await response.json();
+        return result.status === "STATUS_SUCCEEDED" ? null : "YouTube 未确认添加，请刷新列表后查看。";
+      } catch {
+        return "未收到 YouTube 的确认，请刷新列表后查看。";
+      }
+    },
+  });
+  if (!reply || reply.result !== null) throw new Error(reply?.result || "未收到 YouTube 的添加结果。");
+}
+
 async function vclYouTubeLaterAdd(item, choose = false) {
   const video = vclVideoPage(item.url);
   await vclWithLaterTab(item.url, url => vclVideoPage(url)?.key === video.key, async tabId => {

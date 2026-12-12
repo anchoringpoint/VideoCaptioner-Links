@@ -3,6 +3,7 @@
   globalThis.vclLaterPanelMounted = true;
   const workspace = document.getElementById("vcl-later-workspace");
   const siteOnPage = vclLaterSite(location.href);
+  const youtubeHeader = !workspace && siteOnPage === "youtube";
   const preferred = new URLSearchParams(location.search).get("site");
   let site = workspace && Object.hasOwn(vclLaterSites, preferred) ? preferred : siteOnPage || "bilibili";
   if (!workspace && !siteOnPage) return;
@@ -89,7 +90,7 @@
     actions.append(nativeTools);
   }
   panel.append(tabs, searchRow, notice, list, actions, footer);
-  (workspace ?? document.body).append(panel);
+  if (!youtubeHeader) (workspace ?? document.body).append(panel);
 
   const initial = () => ({items: [], removed: [], pins: [], queue: []});
   let data = initial();
@@ -209,7 +210,7 @@
     const tasks = new Map(data.queue.map(job => [job.url, {...job, label: labels[job.status]}]));
     for (const tab of siteTabs) tab.setAttribute("aria-pressed", String(tab.dataset.site === site));
     panel.setAttribute("aria-label", `${platform.label} 稍后再看`);
-    count.textContent = data.syncedAt || showingHistory ? `${visible.length} 项` : "";
+    count.textContent = data.syncedAt || showingHistory || youtubeHeader && data.items.length ? `${visible.length} 项` : "";
     notice.textContent = feedback || data.error || (working ? "正在处理…" : showingHistory && !visible.length ? "暂无移除记录。"
       : data.syncedAt && !visible.length ? (data.items.length ? "没有匹配的视频。" : "稍后再看暂无视频。")
         : data.more && !showingHistory ? "面板显示已读取的项目。更多视频可在原生列表查看。" : "");
@@ -332,7 +333,10 @@
   });
   if (workspace) void request("list");
   else {
-    globalThis.vclOpenLaterPanel = open;
+    globalThis.vclOpenLaterPanel = youtubeHeader ? vclMountYouTubeLaterHeader(panel, async () => {
+      await request("state", {}, true);
+      if (panel.matches(":popover-open")) await request("list");
+    }) : open;
     let removeOnEnd = false;
     const key = `vclLaterLibrary:${site}`;
     chrome.storage.local.get(key).then(settings => { removeOnEnd = settings[key]?.autoRemove === true; }).catch(() => {});
@@ -346,17 +350,16 @@
         void chrome.runtime.sendMessage({type: "vcl-later", action: "watched", site, url: video.url}).catch(() => {});
       }
     }, true);
+    if (youtubeHeader) return;
     window.addEventListener("click", event => {
       if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey
         || event.altKey || event.shiftKey || !(event.target instanceof Element) || panel.contains(event.target)) return;
       const link = event.target.closest("a");
       if (!link) return;
       const href = link.hasAttribute("href") ? link.href : "";
-      const isLater = site === "youtube" ? Boolean(href && vclYouTubeLaterPage(href))
-        : Boolean(href && vclWatchLaterPage(new URL(href))) || link.matches(".right-entry__item-trigger, .right-entry__outside")
+      const isLater = Boolean(href && vclWatchLaterPage(new URL(href))) || link.matches(".right-entry__item-trigger, .right-entry__outside")
           && /^稍[后後]再看$/.test(link.querySelector(".right-entry-text")?.textContent.trim() ?? "");
-      const area = site === "youtube" ? "ytd-guide-renderer, ytd-mini-guide-renderer, ytd-browse, ytd-masthead"
-        : "header, .bili-header, #bili-header-container, .right-entry";
+      const area = "header, .bili-header, #bili-header-container, .right-entry";
       if (!isLater || !link.closest(area)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -373,9 +376,6 @@
       trigger?.focus({preventScroll: true});
     }, true);
     panel.addEventListener("toggle", () => { if (!panel.matches(":popover-open")) sorting.open = false; });
-    document.addEventListener("yt-navigate-finish", () => {
-      if (panel.matches(":popover-open")) panel.hidePopover();
-    });
     window.addEventListener("resize", () => { if (panel.matches(":popover-open")) place(); });
   }
 })();

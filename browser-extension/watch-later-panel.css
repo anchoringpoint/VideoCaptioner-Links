@@ -23,6 +23,43 @@
   box-shadow: 0 10px 32px #0003;
 }
 #vcl-later-panel:popover-open { display: flex; flex-direction: column; }
+#vcl-later-panel[data-vcl-youtube-later]:not(:popover-open) { display: none !important; }
+#vcl-youtube-later-trigger {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--yt-spec-text-primary, #151515);
+  background: transparent;
+  cursor: pointer;
+}
+#vcl-youtube-later-trigger:is(:hover, [aria-expanded="true"]) {
+  background: var(--yt-spec-badge-chip-background, #eee);
+}
+#vcl-youtube-later-trigger:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+#vcl-youtube-later-trigger span {
+  position: relative;
+  box-sizing: border-box;
+  width: 21px;
+  height: 21px;
+  border: 1.7px solid currentColor;
+  border-radius: 50%;
+}
+#vcl-youtube-later-trigger span::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 8px;
+  width: 4px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 0 1.7px 1.7px;
+}
 #vcl-later-panel :is(button, input, select) { font: inherit; color: inherit; }
 #vcl-later-panel :is(button, select, a) { cursor: pointer; }
 #vcl-later-panel :is(button, select) {

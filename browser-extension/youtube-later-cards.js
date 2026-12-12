@@ -99,7 +99,7 @@
     svg.append(path);
     const label = document.createElement("span");
     button.append(svg, label);
-    button.addEventListener("click", event => void add(event, anchor));
+    button.addEventListener("click", event => void add(event, anchor), {capture: true});
     host.classList.add("vcl-later-card-host");
     if (getComputedStyle(host).position === "static") host.classList.add("vcl-later-thumbnail");
     anchor.after(button);

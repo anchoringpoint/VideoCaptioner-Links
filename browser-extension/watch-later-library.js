@@ -42,8 +42,12 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
       const result = site === "bilibili" ? {items: groupBilibili((await syncBilibili()).items), more: false}
         : await vclFetchYouTubeLater(true);
       const recentRemovals = new Set((data.removed ?? []).filter(item => Date.now() - item.removedAt < 12_000).map(item => item.id));
+      const returnedIds = new Set(result.items.map(item => item.id));
+      const recentAdditions = site === "youtube" ? data.items.filter(item => !returnedIds.has(item.id)
+        && Date.now() - item.confirmedAddedAt < 60_000) : [];
       const next = {...data, ...result, items: result.items.filter(item => !recentRemovals.has(item.id)),
         error: "", attemptedAt: Date.now(), syncedAt: Date.now()};
+      if (recentAdditions.length) next.items.unshift(...recentAdditions);
       if (site === "youtube") await reconcileYouTube(next);
       await chrome.storage.local.set({[name(site)]: next});
       return next;
@@ -57,7 +61,7 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     }
   }
 
-  async function mutate(site, message) {
+  async function mutate(site, message, tabId) {
     let data = await read(site);
     if (message.action === "add-card") {
       const video = vclVideoPage(message.url);
@@ -65,14 +69,12 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
       const title = typeof message.title === "string" ? message.title.trim().slice(0, 400) : "";
       const item = {id: video.key, url: video.url, urls: [video.url], title: title || video.url, duration: 0,
         progress: 0, percent: 0, picture: `https://i.ytimg.com/vi/${video.key}/mqdefault.jpg`};
-      await vclYouTubeLaterAdd(item);
-      data = {...data, items: [data.items.find(row => row.id === item.id) ?? item, ...data.items.filter(row => row.id !== item.id)],
+      await vclYouTubeLaterAddFromTab(tabId, item.id);
+      const confirmed = {...(data.items.find(row => row.id === item.id) ?? item), confirmedAddedAt: Date.now()};
+      data = {...data, items: [confirmed, ...data.items.filter(row => row.id !== item.id)],
         removed: data.removed.filter(row => row.id !== item.id), error: ""};
       await chrome.storage.local.set({[name(site)]: data});
-      void serial(site, async () => {
-        const {youtubeWatchLaterAuto} = await chrome.storage.local.get("youtubeWatchLaterAuto");
-        if (youtubeWatchLaterAuto === true) await reconcileYouTube({...data, more: true, syncedAt: Date.now()});
-      }).catch(() => {});
+      void serial(site, () => sync(site, true)).catch(() => {});
       return {added: true};
     }
     if (message.action === "pin") {
@@ -146,10 +148,10 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     if (!fromExtension && !fromPage || sender.tab?.incognito) return false;
     const {site, action} = message;
     if (!["list", "state", "sync", "pin", "enqueue", "save", "settings", "restore", "import", "remove", "watched", "add-card"].includes(action)) return false;
-    if (action === "add-card" && (!fromPage || site !== "youtube")) return false;
+    if (action === "add-card" && (!fromPage || site !== "youtube" || !Number.isInteger(sender.tab?.id))) return false;
     if (action === "watched" && (!fromPage || vclVideoPage(sender.url)?.url !== message.url)) return false;
     const result = action === "state" ? snapshot(site) : action === "list" || action === "sync"
-      ? serial(site, async () => snapshot(site, await sync(site, action === "sync"))) : serial(site, () => mutate(site, message));
+      ? serial(site, async () => snapshot(site, await sync(site, action === "sync"))) : serial(site, () => mutate(site, message, sender.tab?.id));
     result.then(reply, error => reply({requestError: error.message}));
     return true;
   });
