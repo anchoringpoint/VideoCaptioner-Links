@@ -55,7 +55,8 @@ body[data-theme="dark"] #vcl-copy-control {
 #vcl-copy-control *,
 #vcl-copy-control *::before { box-sizing: border-box; }
 #vcl-copy-control[hidden],
-#vcl-copy-control [hidden] { display: none !important; }
+#vcl-copy-control [hidden],
+[data-vcl-retired] { display: none !important; }
 
 #vcl-copy-control.vcl-floating {
   left: 12px;

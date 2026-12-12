@@ -1,4 +1,12 @@
 (() => {
+  if (globalThis.vclContentActive) return;
+  globalThis.vclContentActive = true;
+  const previousControl = document.getElementById("vcl-copy-control");
+  if (previousControl) {
+    previousControl.removeAttribute("id");
+    previousControl.setAttribute("data-vcl-retired", "");
+    previousControl.remove();
+  }
   const LABEL = "复制视频字幕";
   const BACKGROUND_REPLY_TIMEOUT_MS = 28_000;
   const WATCH_LATER_ITEM = ".action-list-item-wrap, .actionlist-item-inner";
@@ -17,6 +25,11 @@
   summarize.type = "button";
   summarize.textContent = "用 AI 总结";
   summarize.className = "vcl-primary";
+  const transcribe = document.createElement("button");
+  transcribe.type = "button";
+  transcribe.className = "vcl-secondary";
+  transcribe.textContent = "本地转录";
+  transcribe.hidden = true;
   const more = document.createElement("details");
   more.className = "vcl-more";
   const moreSummary = document.createElement("summary");
@@ -25,7 +38,7 @@
   const menu = document.createElement("div");
   menu.className = "vcl-panel vcl-menu";
   more.append(moreSummary, menu);
-  toolbar.append(summarize, copy, more);
+  toolbar.append(summarize, copy, transcribe, more);
   const copyLink = document.createElement("button");
   copyLink.type = "button";
   copyLink.textContent = "复制原视频链接";
@@ -146,6 +159,7 @@
   let watchLaterSelection;
   let activeRequest;
   let offerTranscription = false;
+  let youtubeAudioUnavailable = false;
   let jobPhase;
   let recordedSubtitle;
   let pendingAction;
@@ -253,6 +267,9 @@
     retryRead.hidden = video?.site !== "bilibili";
     retry.hidden = copy.disabled || failed || !recordedSubtitle?.warning;
     if (retry.hidden) retry.open = false;
+    transcribe.hidden = video?.site !== "youtube" || Boolean(recordedSubtitle);
+    transcribe.disabled = copy.disabled;
+    transcribe.textContent = youtubeAudioUnavailable ? "导入文件转录" : "本地转录";
     for (const button of notes.querySelectorAll("button")) button.disabled = copy.disabled;
   }
 
@@ -382,6 +399,7 @@
       activeRequest?.abort();
       activeRequest = undefined;
       offerTranscription = false;
+      youtubeAudioUnavailable = false;
       copy.disabled = Boolean(watchLaterSelection);
       summarize.disabled = copy.disabled;
       resetCopyFeedback();
@@ -520,12 +538,13 @@
     details.firstElementChild.focus();
   });
   function scheduleRefresh() {
+    if (!chrome.runtime?.id) return;
     needsRefresh = true;
     schedulePlacement();
   }
 
   function schedulePlacement() {
-    if (scheduled) return;
+    if (scheduled || !chrome.runtime?.id) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
@@ -713,6 +732,7 @@
 
   function showJob(message) {
     jobPhase = message.phase;
+    youtubeAudioUnavailable = jobPhase === "error" && message.code === "youtube-audio-unavailable";
     if (jobPhase === "error" && pendingAction) failedAction = pendingAction;
     else if (jobPhase !== "error") failedAction = undefined;
     if (jobPhase === "ready") rememberSubtitle(message, currentVideo());
@@ -767,17 +787,23 @@
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
+    if (message?.type === "vcl-youtube-toolbar-ready" && location.hostname === "www.youtube.com") {
+      reply(true);
+      return;
+    }
     const video = currentVideo();
     if (!video) return;
     if (sender.url === chrome.runtime.getURL("popup.html") && message?.url === video.url) {
       if (message.type === "vcl-popup-context") {
         const record = recordedSubtitle?.key === video.key ? recordedSubtitle : null;
-        reply({title: record?.note.title || currentMetadata().title, cached: Boolean(record), busy: copy.disabled, phase: jobPhase});
+        reply({title: record?.note.title || currentMetadata().title, cached: Boolean(record), busy: copy.disabled,
+          phase: jobPhase, youtubeAudioUnavailable});
       } else if (message.type === "vcl-popup-action"
-        && ["copy", "summarize", "note"].includes(message.action) && !copy.disabled
+        && ["copy", "summarize", "note", "transcribe"].includes(message.action) && !copy.disabled
         && (message.action !== "summarize" || vclAiPlatforms.has(message.platform))) {
         reply({accepted: true});
-        void useSubtitles(message.action, message.platform, true);
+        if (message.action === "transcribe") void transcribeYouTube();
+        else void useSubtitles(message.action, message.platform, true);
       }
       return;
     }
@@ -907,6 +933,24 @@
       }
     }
   }
+
+  async function transcribeYouTube() {
+    const video = currentVideo();
+    if (video?.site !== "youtube" || recordedSubtitle || copy.disabled) return;
+    if (!youtubeAudioUnavailable) {
+      await startTranscription(video);
+      return;
+    }
+    try {
+      if (await sendBackground({type: "vcl-open-workbench", url: video.url}) !== true) throw new Error();
+    } catch {
+      status.textContent = "请通过扩展弹窗打开本地音视频转录。";
+    }
+  }
+
+  transcribe.addEventListener("click", event => {
+    if (event.isTrusted) void transcribeYouTube();
+  });
   copy.addEventListener("click", event => {
     if (event.isTrusted) void useSubtitles("copy");
   });

@@ -6,6 +6,7 @@ const automatic = el("automatic");
 const modes = [...document.querySelectorAll('input[name="mode"]')];
 const actionButtons = [...document.querySelectorAll("[data-action]")];
 const settingsKeys = ["aiSummaryPlatform", "backgroundTranscriptionMode", "watchLaterAuto"];
+let toolbarRestoreKey;
 const settings = {};
 let context;
 let refreshing = false;
@@ -162,6 +163,9 @@ function showVideo(tab, video, details, cached) {
     : (details?.busy || cached?.queued) ? "running" : "missing";
   chip.dataset.state = state;
   chip.textContent = {ready: "字幕已缓存", running: "字幕准备中", model: "等待下载模型", missing: "未缓存字幕"}[state];
+  const transcribe = el("video-card").querySelector('[data-action="transcribe"]');
+  transcribe.hidden = video.site !== "youtube" || state === "ready";
+  transcribe.textContent = details?.youtubeAudioUnavailable ? "导入文件转录" : "本地转录";
   for (const button of actionButtons) button.disabled = opening || context.busy || !context.available;
   if (!opening) {
     const notice = el("notice");
@@ -175,14 +179,22 @@ async function refresh() {
   refreshing = true;
   try {
     const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+    el("youtube-watch-later").hidden = !tab?.url?.startsWith("https://www.youtube.com/");
     const video = vclVideoPage(tab?.url);
     const cacheKey = video ? `${tab.id}:${video.key}` : "";
     const needsCache = cacheKey && captionCache?.key !== cacheKey;
-    const [snapshot, details] = await Promise.all([
+    const [snapshot, initialDetails] = await Promise.all([
       chrome.runtime.sendMessage({type: "vcl-popup-snapshot", tabId: needsCache ? tab.id : undefined,
         url: needsCache ? video.url : undefined}).catch(() => null),
       video ? chrome.tabs.sendMessage(tab.id, {type: "vcl-popup-context", url: video.url}, {frameId: 0}).catch(() => null) : null,
     ]);
+    let details = initialDetails;
+    if (video?.site === "youtube" && !details && tab.status === "complete" && toolbarRestoreKey !== cacheKey) {
+      toolbarRestoreKey = cacheKey;
+      if (await chrome.runtime.sendMessage({type: "vcl-youtube-restore-toolbar", tabId: tab.id}).catch(() => false)) {
+        details = await chrome.tabs.sendMessage(tab.id, {type: "vcl-popup-context", url: video.url}, {frameId: 0}).catch(() => null);
+      }
+    }
     if (needsCache && snapshot && !snapshot.error) captionCache = {key: cacheKey, ...snapshot.caption};
     showQueue(snapshot);
     showVideo(tab, video, details, captionCache?.key === cacheKey ? captionCache : null);
@@ -207,6 +219,10 @@ el("all-settings").addEventListener("click", () => void openPage("options.html")
 el("engine").addEventListener("click", () => void openPage("options.html", "#local-model"));
 el("queue-details").addEventListener("click", () => void openPage("options.html", "#vcl-watch-details"));
 for (const id of ["workbench", "local-link"]) el(id).addEventListener("click", () => void openPage("workbench.html"));
+el("youtube-watch-later").addEventListener("click", async () => {
+  await chrome.tabs.create({url: "https://www.youtube.com/playlist?list=WL#vcl-watch-later"});
+  window.close();
+});
 
 for (const button of actionButtons) {
   button.addEventListener("click", async event => {

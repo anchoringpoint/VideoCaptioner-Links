@@ -1,0 +1,99 @@
+#vcl-yt-later-button,
+#vcl-yt-later-panel {
+  --vcl-later-ink: var(--yt-spec-text-primary, #151515);
+  --vcl-later-muted: var(--yt-spec-text-secondary, #606060);
+  --vcl-later-bg: var(--yt-spec-base-background, #fff);
+  --vcl-later-hover: var(--yt-spec-badge-chip-background, #eee);
+  --vcl-later-accent: var(--yt-spec-call-to-action, #065fd4);
+  --vcl-later-border: var(--yt-spec-10-percent-layer, #d9d9d9);
+  box-sizing: border-box;
+  font: 14px/1.4 system-ui, sans-serif;
+  color: var(--vcl-later-ink);
+}
+
+#vcl-yt-later-button {
+  flex: none;
+  height: 36px;
+  padding-inline: 11px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--vcl-later-hover);
+  white-space: nowrap;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+#vcl-yt-later-panel {
+  inset: 60px 16px auto auto;
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100dvh - 72px);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--vcl-later-border);
+  border-radius: 14px;
+  background: var(--vcl-later-bg);
+  box-shadow: 0 10px 32px #0003;
+}
+#vcl-yt-later-panel:popover-open { display: flex; flex-direction: column; }
+#vcl-yt-later-panel :is(button, input, select) { font: inherit; color: inherit; }
+#vcl-yt-later-panel :is(button, select, a) { cursor: pointer; }
+#vcl-yt-later-panel :is(button, select) {
+  border: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--vcl-later-hover);
+  white-space: nowrap;
+}
+#vcl-yt-later-panel :is(a, button, input, select):focus-visible,
+#vcl-yt-later-button:focus-visible { outline: 2px solid var(--vcl-later-accent); outline-offset: 2px; }
+#vcl-yt-later-panel .vcl-yt-later-search,
+#vcl-yt-later-panel footer { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+#vcl-yt-later-panel .vcl-yt-later-search { border-bottom: 1px solid var(--vcl-later-border); }
+#vcl-yt-later-panel input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid var(--vcl-later-border);
+  border-radius: 8px;
+  background: var(--vcl-later-bg);
+}
+#vcl-yt-later-panel footer { flex-wrap: wrap; border-top: 1px solid var(--vcl-later-border); }
+#vcl-yt-later-panel footer a { margin-inline-start: auto; color: var(--vcl-later-accent); }
+#vcl-yt-later-panel p { padding: 8px 12px; margin: 0; color: var(--vcl-later-muted); }
+#vcl-yt-later-panel ul { min-height: 0; padding: 0; margin: 0; list-style: none; overflow: auto; }
+#vcl-yt-later-panel li {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+}
+#vcl-yt-later-panel li + li { border-top: 1px solid var(--vcl-later-border); }
+#vcl-yt-later-panel li > a { position: relative; display: block; }
+#vcl-yt-later-panel img { display: block; width: 100%; aspect-ratio: 16/9; border-radius: 6px; object-fit: cover; }
+#vcl-yt-later-panel time {
+  position: absolute;
+  inset: auto 3px 3px auto;
+  padding-inline: 4px;
+  border-radius: 3px;
+  background: #000c;
+  color: #fff;
+}
+#vcl-yt-later-panel li div a {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: inherit;
+  font-weight: 600;
+}
+#vcl-yt-later-panel li small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#vcl-yt-later-panel :is(li small, .vcl-yt-later-search span) { color: var(--vcl-later-muted); }
+
+@media (max-width: 440px) {
+  #vcl-yt-later-panel { right: 8px; }
+  #vcl-yt-later-panel li { grid-template-columns: 78px minmax(0, 1fr) auto; }
+  #vcl-yt-later-button { padding-inline: 6px; font-size: 12px; }
+}

@@ -135,7 +135,8 @@
         // Ignore an invalid URL returned by the player.
       }
     }
-    throw new Error("YouTube 未提供可直接下载的音轨。可复制原视频链接，用 VideoCaptioner 桌面版后台下载转录。");
+    throw new Error("YouTube 未提供可直接读取的音轨。可导入本地音视频文件转录。",
+      {cause: "youtube-audio-unavailable"});
   }
 
   async function languageFor() {
@@ -205,7 +206,8 @@
     } catch (error) {
       if (task.canceled) return {canceled: true};
       console.warn("VideoCaptioner background transcription:", error);
-      return {error: error.name === "Error" ? error.message : "获取音轨失败。请检查网络后重试。"};
+      return {error: error.name === "Error" ? error.message : "获取音轨失败。请检查网络后重试。",
+        code: error.cause === "youtube-audio-unavailable" ? error.cause : undefined};
     } finally {
       starting = undefined;
       void closeIdle();
@@ -350,7 +352,7 @@
           const result = await start(tabId, video, undefined, part, language, modelSource);
           if (result.busy) return true;
           if (result.modelNeeded) await showState(tabId, video.url, {phase: "model-needed", language});
-          if (result.error) await showState(tabId, video.url, {phase: "error", message: result.error});
+          if (result.error) await showState(tabId, video.url, {phase: "error", message: result.error, code: result.code});
           running = result.ok;
         }
       }
@@ -902,6 +904,10 @@
       return {canceled: true, message: "播放页正在切换，请在当前视频重新点击。"};
     }
     if (message.type === "vcl-subtitle-status") return subtitleStatus(video);
+    if (message.type === "vcl-open-workbench" && video.site === "youtube") {
+      await chrome.tabs.create({url: workbenchPage});
+      return true;
+    }
     if (message.type === "vcl-save-youtube") {
       if (video.site !== "youtube" || typeof message.result?.transcript !== "string") return false;
       await saveSubtitle([video.url], "site", message.result);
@@ -1117,7 +1123,7 @@
         .then(reply, () => reply(false));
       return true;
     }
-    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status", "vcl-save-youtube",
+    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status", "vcl-save-youtube", "vcl-open-workbench",
       "vcl-launch-ai", "vcl-copy-ai-fallback"].includes(message?.type)) {
       return false;
     }
