@@ -176,6 +176,11 @@ async function manageSubtitleCache(memberUrls, action = "inspect", previousMembe
   const now = Date.now();
   const stats = {totalBytes: 0, outsideBytes: 0};
   const encoder = new TextEncoder();
+  const grouped = memberUrls && !(memberUrls instanceof Set);
+  const siteOf = url => url.startsWith("https://www.youtube.com/") ? "youtube" : "bilibili";
+  const membersFor = url => grouped ? memberUrls[siteOf(url)] : memberUrls;
+  const previousFor = url => grouped ? previousMembers?.[siteOf(url)] : previousMembers;
+  const unknownFor = url => grouped ? membersFor(url) === null : memberUrls === null && siteOf(url) === "bilibili";
   if (action === "expire") {
     const batchUrls = typeof vclBatchPinnedUrls === "function" ? new Set(await vclBatchPinnedUrls()) : new Set();
     await subtitleTransaction(["drafts"], "readwrite", transaction => {
@@ -184,8 +189,8 @@ async function manageSubtitleCache(memberUrls, action = "inspect", previousMembe
         const cursor = request.result;
         if (!cursor) return;
         const {savedAt, urls} = cursor.value;
-        const inList = urls.some(url => memberUrls?.has(url) || batchUrls.has(url));
-        const listUnavailable = memberUrls === null && urls.some(url => url.startsWith("https://www.bilibili.com/"));
+        const inList = urls.some(url => membersFor(url)?.has(url) || batchUrls.has(url));
+        const listUnavailable = urls.some(unknownFor);
         if (!inList && !listUnavailable && savedAt <= now - DRAFT_RETENTION_DAYS * SUBTITLE_DAY_MS) cursor.delete();
         cursor.continue();
       };
@@ -198,9 +203,8 @@ async function manageSubtitleCache(memberUrls, action = "inspect", previousMembe
       if (!cursor) return;
       const record = cursor.value;
       const url = cursor.key.slice(cursor.key.indexOf(":") + 1);
-      const bilibili = url.startsWith("https://www.bilibili.com/");
-      const unknown = bilibili && memberUrls === null;
-      const outsideSince = subtitleOutsideSince(record, record.urls ?? [url], memberUrls, previousMembers, now);
+      const unknown = unknownFor(url);
+      const outsideSince = subtitleOutsideSince(record, record.urls ?? [url], membersFor(url), previousFor(url), now);
       const pinned = outsideSince === undefined;
       if (!pinned && !unknown && (action === "clear" || (action === "expire" && subtitleExpired(record, outsideSince, now, encoder)))) {
         cursor.delete();

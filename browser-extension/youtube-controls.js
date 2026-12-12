@@ -1,4 +1,4 @@
-(() => {
+const vclEnsureYouTubeControls = (() => {
   const origin = "https://www.youtube.com/*";
   const scripts = chrome.runtime.getManifest().content_scripts.find(entry => entry.matches.includes(origin));
   const installations = new Map();
@@ -29,4 +29,5 @@
     install(message.tabId).then(reply);
     return true;
   });
+  return install;
 })();

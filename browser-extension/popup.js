@@ -5,8 +5,9 @@ const platform = el("ai-platform");
 const automatic = el("automatic");
 const modes = [...document.querySelectorAll('input[name="mode"]')];
 const actionButtons = [...document.querySelectorAll("[data-action]")];
-const settingsKeys = ["aiSummaryPlatform", "backgroundTranscriptionMode", "watchLaterAuto"];
+const settingsKeys = ["aiSummaryPlatform", "backgroundTranscriptionMode", "watchLaterAuto", "youtubeWatchLaterAuto"];
 let toolbarRestoreKey;
+let activeLaterSite = "bilibili";
 const settings = {};
 let context;
 let refreshing = false;
@@ -21,7 +22,8 @@ for (const [id, item] of vclAiPlatforms) platform.add(new Option(item.label, id)
 function showSettings() {
   platform.value = vclAiPlatforms.has(settings.aiSummaryPlatform) ? settings.aiSummaryPlatform : "deepseek";
   el("summarize").textContent = `用 ${vclAiPlatform(platform.value).label} 总结`;
-  automatic.checked = settings.watchLaterAuto !== false;
+  automatic.checked = activeLaterSite === "youtube" ? settings.youtubeWatchLaterAuto === true : settings.watchLaterAuto !== false;
+  document.querySelector('label[for="automatic"]').textContent = activeLaterSite === "youtube" ? "YouTube 自动备字幕" : "B 站自动备字幕";
   for (const radio of modes) radio.checked = radio.value === (settings.backgroundTranscriptionMode === "fast" ? "fast" : "quiet");
 }
 
@@ -40,7 +42,7 @@ async function saveSetting(key, value) {
 }
 
 platform.addEventListener("change", () => void saveSetting("aiSummaryPlatform", platform.value));
-automatic.addEventListener("change", () => void saveSetting("watchLaterAuto", automatic.checked));
+automatic.addEventListener("change", () => void saveSetting(activeLaterSite === "youtube" ? "youtubeWatchLaterAuto" : "watchLaterAuto", automatic.checked));
 for (const radio of modes) {
   radio.addEventListener("change", () => {
     if (radio.checked) void saveSetting("backgroundTranscriptionMode", radio.value);
@@ -179,7 +181,11 @@ async function refresh() {
   refreshing = true;
   try {
     const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
-    el("youtube-watch-later").hidden = !tab?.url?.startsWith("https://www.youtube.com/");
+    const nextLaterSite = tab?.url?.startsWith("https://www.youtube.com/") ? "youtube" : "bilibili";
+    if (nextLaterSite !== activeLaterSite) {
+      activeLaterSite = nextLaterSite;
+      showSettings();
+    }
     const video = vclVideoPage(tab?.url);
     const cacheKey = video ? `${tab.id}:${video.key}` : "";
     const needsCache = cacheKey && captionCache?.key !== cacheKey;
@@ -219,10 +225,7 @@ el("all-settings").addEventListener("click", () => void openPage("options.html")
 el("engine").addEventListener("click", () => void openPage("options.html", "#local-model"));
 el("queue-details").addEventListener("click", () => void openPage("options.html", "#vcl-watch-details"));
 for (const id of ["workbench", "local-link"]) el(id).addEventListener("click", () => void openPage("workbench.html"));
-el("youtube-watch-later").addEventListener("click", async () => {
-  await chrome.tabs.create({url: "https://www.youtube.com/playlist?list=WL#vcl-watch-later"});
-  window.close();
-});
+el("watch-later").addEventListener("click", () => void openPage("watch-later.html", `?site=${activeLaterSite}`));
 
 for (const button of actionButtons) {
   button.addEventListener("click", async event => {

@@ -161,15 +161,18 @@ chrome.storage.onChanged.addListener((changes, area) => {
 const initialAutomaticRevision = automaticRevision;
 const initialAnswerLanguageRevision = answerLanguageRevision;
 const initialModeRevision = modeRevision;
+const youtubeAutomatic = document.getElementById("youtube-automatic");
 try {
   const settings = await chrome.storage.local.get([
-    "transcriptionLanguage", "watchLaterAuto", "backgroundTranscriptionMode", "aiAnswerLanguage",
+    "transcriptionLanguage", "watchLaterAuto", "youtubeWatchLaterAuto", "backgroundTranscriptionMode", "aiAnswerLanguage",
   ]);
   const {transcriptionLanguage, watchLaterAuto, backgroundTranscriptionMode} = settings;
   if (["zh", "en", "ja"].includes(transcriptionLanguage)) language.value = transcriptionLanguage;
   if (initialAutomaticRevision === automaticRevision) showSavedAutomatic(watchLaterAuto);
   if (initialAnswerLanguageRevision === answerLanguageRevision) showAiAnswerLanguage(settings.aiAnswerLanguage);
   if (initialModeRevision === modeRevision) showBackgroundMode(backgroundTranscriptionMode);
+  youtubeAutomatic.checked = settings.youtubeWatchLaterAuto === true;
+  youtubeAutomatic.disabled = false;
 } catch {
   feedback(status, "无法读取设置。", "error");
   if (savedAutomatic === undefined) {
@@ -180,6 +183,18 @@ try {
 language.disabled = false;
 aiAnswerLanguage.disabled = false;
 backgroundMode.disabled = false;
+
+youtubeAutomatic.addEventListener("change", async () => {
+  try {
+    await chrome.storage.local.set({youtubeWatchLaterAuto: youtubeAutomatic.checked});
+  } catch {
+    youtubeAutomatic.checked = !youtubeAutomatic.checked;
+    feedback(automaticStatus, "YouTube 设置保存失败，请重试。", "error");
+  }
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.youtubeWatchLaterAuto) youtubeAutomatic.checked = changes.youtubeWatchLaterAuto.newValue === true;
+});
 
 aiAnswerLanguage.addEventListener("change", async () => {
   const value = aiAnswerLanguage.value;

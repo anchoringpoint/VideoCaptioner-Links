@@ -109,16 +109,27 @@
       </section>
 
       <section class="card" aria-labelledby="automatic-heading">
-        <h2 id="automatic-heading">B 站「稍后再看」与缓存</h2>
+        <h2 id="automatic-heading">「稍后再看」与缓存</h2>
+        <p class="link-row">
+          <a href="watch-later.html?site=bilibili" target="_blank" rel="noopener">B 站稍后再看</a>
+          <a href="watch-later.html?site=youtube" target="_blank" rel="noopener">YouTube 稍后再看</a>
+        </p>
         <div class="field">
           <div>
-            <label for="automatic">自动转录</label>
+            <label for="automatic">B 站自动备字幕</label>
             <p id="automatic-hint" class="hint">有站内字幕时直接读取。没有字幕的视频会在后台转录。</p>
           </div>
           <input type="checkbox" id="automatic" class="switch" role="switch" checked disabled autocomplete="off"
             aria-describedby="automatic-hint automatic-status">
         </div>
         <p id="automatic-status" class="feedback" role="status"></p>
+        <div class="field">
+          <div>
+            <label for="youtube-automatic">YouTube 自动备字幕</label>
+            <p class="hint">需要保持一个 YouTube 标签页。优先读取文字稿，只有平台提供可直接读取的音轨时才会转录。</p>
+          </div>
+          <input type="checkbox" id="youtube-automatic" class="switch" role="switch" disabled autocomplete="off">
+        </div>
         <div class="field">
           <div>
             <label for="background-mode">后台转录模式</label>

@@ -13,7 +13,7 @@
   manager.id = "vcl-watch-manager";
   const tabs = element("nav");
   tabs.setAttribute("aria-label", "转录任务管理");
-  const listButton = element("button", "稍后再看");
+  const listButton = element("button", "B 站稍后再看");
   const queueButton = element("button", "全部转录任务");
   tabs.append(listButton, queueButton);
   const listPage = element("section");

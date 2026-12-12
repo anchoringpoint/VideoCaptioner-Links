@@ -1,5 +1,5 @@
 const API = "https://api.bilibili.com";
-importScripts("video-page.js", "local-files.js", "subtitle-cache.js", "local-update.js", "model-queue.js",
+importScripts("video-page.js", "watch-later-data.js", "watch-later-platforms.js", "watch-later-library.js", "local-files.js", "subtitle-cache.js", "local-update.js", "model-queue.js",
   "ai-platforms.js", "ai-launch.js", "collection-data.js", "collection-source.js", "batch-group.js", "batch-background.js", "transcription.js", "youtube-controls.js");
 
 const localUpdateAlarm = "vcl-local-update";
@@ -225,9 +225,13 @@ async function readWatchLater() {
       const title = typeof item.title === "string" && item.title ? item.title : ids[0];
       const cid = Number(part.cid ?? (number === 1 && partCount === 1 ? item.cid : undefined));
       entries.set(url, {
-        url, urls,
+        url, urls, id: ids[0], aid: item.aid,
+        listTitle: title, picture: typeof item.pic === "string" && /^(?:https:)?\/\//.test(item.pic) ? new URL(item.pic, "https://www.bilibili.com").href : "",
+        addedAt: Number(item.add_at) || 0, publishedAt: Number(item.pubdate) || 0,
+        progress: item.progress === -1 ? (Number(item.duration) || 0) : Math.max(0, Number(item.progress) || 0),
+        finished: item.progress === -1, unavailable: Number(item.state) < 0,
         title: pages.length > 1 ? `${title} · P${number} ${part.part || ""}`.trim() : title,
-        duration: part.duration || (pages.length === 1 && item.duration) || 0,
+        duration: Number(part.duration || (pages.length === 1 && item.duration)) || 0,
         cid: Number.isSafeInteger(cid) && cid > 0 ? cid : undefined,
         author: typeof item.owner?.name === "string" ? item.owner.name.slice(0, 200) : undefined,
         description: typeof item.desc === "string" ? item.desc.slice(0, 7000) : undefined,

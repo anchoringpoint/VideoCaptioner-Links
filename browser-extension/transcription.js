@@ -188,7 +188,11 @@
       if (needsVideoInfo) await showState(tabId, video.url, {phase: "resolving"});
       const media = part ? await bilibiliAudio(part, lowUsage).catch(error => {
         throw new Error(`无法获取 B 站音轨地址。${bilibiliRequestProblem(error)}`);
-      }) : await youtubeAudio(tabId, video);
+      }) : queued ? await readQueuedYouTube(video) : await youtubeAudio(tabId, video);
+      if (media.transcript) {
+        await saveSubtitle(cacheKeys, "site", media);
+        return {ready: true, source: "site"};
+      }
       if (task.canceled) return {canceled: true};
       await ensureJobPage();
       if (!queued && !modelSource) {
@@ -244,6 +248,29 @@
   const readPriorities = async () => (await chrome.storage.session.get("prioritySubtitles")).prioritySubtitles ?? [];
   const savePriorities = requests => chrome.storage.session.set({prioritySubtitles: requests});
   const pending = task => task.status === "queued" || task.status === "running";
+  const queueSettings = ["watchLaterAuto", "watchLaterSync", "youtubeWatchLaterAuto", "youtubeWatchLaterSync"];
+
+  function automaticAllowed(task, settings) {
+    return vclVideoPage(task.url)?.site === "youtube"
+      ? settings.youtubeWatchLaterAuto === true && settings.youtubeWatchLaterSync?.ok
+      : settings.watchLaterAuto !== false && settings.watchLaterSync?.ok;
+  }
+
+  function readQueuedYouTube(video) {
+    return vclWithLaterTab(video.url, url => vclVideoPage(url)?.key === video.key, async tabId => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (await vclEnsureYouTubeControls(tabId)) {
+          const result = await chrome.tabs.sendMessage(tabId, {type: "vcl-youtube-read-transcript", url: video.url},
+            {frameId: 0}).catch(() => null);
+          if (result?.transcript) return result;
+          if (result?.reason === "no-transcript") return youtubeAudio(tabId, video);
+          if (result?.error && result.reason !== "not-ready") throw new Error(result.error);
+        }
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      throw new Error("YouTube 播放页尚未就绪，请打开该视频后重试。");
+    });
+  }
 
   function serialQueue(operation) {
     const result = queueOperations.then(operation);
@@ -365,7 +392,7 @@
 
   function runQueue() {
     return serialQueue(async () => {
-      const settings = await chrome.storage.local.get(["watchLaterQueue", "watchLaterAuto", "watchLaterSync"]);
+      const settings = await chrome.storage.local.get(["watchLaterQueue", ...queueSettings]);
       const queue = settings.watchLaterQueue ?? [];
       let active = await jobStatus();
       if (terminal(active)) {
@@ -428,10 +455,9 @@
         void runQueue().catch(() => {});
         return;
       }
-      const auto = settings.watchLaterAuto !== false && settings.watchLaterSync?.ok;
       const now = Date.now();
       const item = queue.find(task => task.automatic
-        ? auto && (pending(task) || (task.status === "error" && task.retryAt <= now))
+        ? automaticAllowed(task, settings) && (pending(task) || (task.status === "error" && task.retryAt <= now))
         : pending(task));
       if (!item) {
         await chrome.alarms.clear(queueAlarm);
@@ -444,6 +470,7 @@
       const result = await start(undefined, vclVideoPage(item.url), item);
       if (result.ok) return;
       updateTask(item, modelQueueStatus(result), result.error);
+      if (result.code === "youtube-audio-unavailable") delete item.retryAt;
       if (result.ready) {
         item.source = result.source;
         item.degradedSegments = result.degradedSegments;
@@ -521,9 +548,8 @@
     const language = await languageFor();
     const saved = await readSavedSubtitle(video.url, language).catch(() => undefined);
     if (saved) return {saved};
-    if (video.site !== "bilibili") return {};
-    const {watchLaterQueue = [], watchLaterAuto, watchLaterSync} =
-      await chrome.storage.local.get(["watchLaterQueue", "watchLaterAuto", "watchLaterSync"]);
+    const settings = await chrome.storage.local.get(["watchLaterQueue", ...queueSettings]);
+    const {watchLaterQueue = []} = settings;
     const task = watchLaterQueue.find(item => item.url === video.url || item.urls?.includes(video.url));
     for (const link of task?.urls ?? []) {
       if (link === video.url) continue;
@@ -531,7 +557,7 @@
       if (alternate) return {saved: alternate};
     }
     return {queued: task && pending(task) && (!task.automatic
-      || (watchLaterAuto !== false && watchLaterSync?.ok)) ? task.status : undefined};
+      || automaticAllowed(task, settings)) ? task.status : undefined};
   }
 
   async function popupSnapshot(message) {
@@ -645,7 +671,7 @@
         if (!Array.isArray(message.items)) throw new Error("请选择要提前转录的视频。");
         for (const entry of message.items) {
           const video = vclVideoPage(entry?.url);
-          if (video?.site !== "bilibili" || video.url !== entry.url) continue;
+          if (!video || video.url !== entry.url || video.site === "youtube" && entry.batchProbe) continue;
           const index = queue.findIndex(item => item.url === video.url);
           if (index < 0 || !pending(queue[index]) || (queue[index].automatic && queue[index].status === "queued")) {
             if (index >= 0) queue.splice(index, 1);
@@ -664,9 +690,9 @@
         if (index >= 0) {
           const task = queue[index];
           if (message.type === "vcl-watch-later-retry" && ["error", "canceled"].includes(task.status)) {
-            const {watchLaterAuto, watchLaterSync} = await chrome.storage.local.get(["watchLaterAuto", "watchLaterSync"]);
+            const settings = await chrome.storage.local.get(queueSettings);
             queue.splice(index, 1);
-            queue.push(queueItem(task, task.automatic && watchLaterAuto !== false && watchLaterSync?.ok));
+            queue.push(queueItem(task, Boolean(task.automatic && automaticAllowed(task, settings))));
           } else if (message.type === "vcl-watch-later-cancel" && pending(task)) {
             const active = await jobStatus();
             if (active?.id === task.id && terminal(active)) {
@@ -705,7 +731,7 @@
         }
         const now = Date.now();
         if (now - subtitleCacheCheckedOfflineAt >= SUBTITLE_DAY_MS) {
-          await manageSubtitleCache(null, "expire");
+          await manageSubtitleCache(await cacheMembership(null), "expire");
           updates.subtitleCacheCheckedOfflineAt = now;
           updates.subtitleCacheChangedAt = now;
         }
@@ -719,7 +745,7 @@
           ]);
         const previousQueue = JSON.stringify(watchLaterQueue);
         const members = new Set(items.flatMap(item => item.urls));
-        const queue = watchLaterQueue.filter(task => task.collectionTask || members.has(task.url));
+        const queue = watchLaterQueue.filter(task => vclVideoPage(task.url)?.site === "youtube" || task.collectionTask || members.has(task.url));
         if (queue.length !== watchLaterQueue.length) {
           const active = await jobStatus();
           if (active?.queued && !queue.some(task => task.id === active.id)) {
@@ -783,7 +809,7 @@
         if (members.size !== watchLaterMemberUrls.length
           || watchLaterMemberUrls.some(url => !members.has(url))
           || now - subtitleCacheCheckedAt >= SUBTITLE_DAY_MS) {
-          await manageSubtitleCache(members, "expire", new Set(watchLaterMemberUrls));
+          await manageSubtitleCache(await cacheMembership(members), "expire", {bilibili: new Set(watchLaterMemberUrls)});
           stored.subtitleCacheCheckedAt = now;
           stored.subtitleCacheChangedAt = now;
         }
@@ -881,16 +907,73 @@
 
   async function cacheSettings(clear) {
     if (clear) {
-      await syncWatchLater();
+      await syncWatchLater().catch(() => {});
       return serialQueue(async () => {
-        const {watchLaterMemberUrls} = await chrome.storage.local.get("watchLaterMemberUrls");
-        const stats = await manageSubtitleCache(new Set(watchLaterMemberUrls), "clear");
+        const stats = await manageSubtitleCache(await cacheMembership(), "clear");
         await chrome.storage.local.set({subtitleCacheChangedAt: Date.now()});
         return stats;
       });
     }
-    const {watchLaterMemberUrls} = await chrome.storage.local.get("watchLaterMemberUrls");
-    return manageSubtitleCache(watchLaterMemberUrls ? new Set(watchLaterMemberUrls) : null);
+    return manageSubtitleCache(await cacheMembership());
+  }
+
+  async function cacheMembership(bilibili) {
+    const data = await chrome.storage.local.get(["watchLaterMemberUrls", "watchLaterSync", "youtubeWatchLaterMembers", "youtubeWatchLaterSync"]);
+    return {
+      bilibili: bilibili === undefined ? data.watchLaterSync?.ok ? new Set(data.watchLaterMemberUrls) : null : bilibili,
+      youtube: data.youtubeWatchLaterSync?.ok && !data.youtubeWatchLaterSync.more ? new Set(data.youtubeWatchLaterMembers) : null,
+    };
+  }
+
+  function reconcileYouTube(library, removedUrl) {
+    const result = serialQueue(async () => {
+      const {youtubeWatchLaterAuto, youtubeWatchLaterMembers = []} = await chrome.storage.local.get([
+        "youtubeWatchLaterAuto", "youtubeWatchLaterMembers",
+      ]);
+      const known = library.items.map(item => item.url);
+      const members = new Set(library.more ? [...youtubeWatchLaterMembers, ...known] : known);
+      if (removedUrl) members.delete(removedUrl);
+      const previousQueue = await readQueue();
+      const previousQueueJson = JSON.stringify(previousQueue);
+      const queue = previousQueue.filter(task => vclVideoPage(task.url)?.site !== "youtube" || task.collectionTask
+        || task.url !== removedUrl && (!task.automatic || members.has(task.url)));
+      if (queue.length !== previousQueue.length) {
+        for (const command of [undefined, "paused"]) {
+          const job = await jobStatus(command);
+          if (!job?.queued || queue.some(item => item.id === job.id)) continue;
+          if (terminal(job)) await finish(job, previousQueue);
+          else await jobPage("cancel", {id: job.id});
+        }
+      }
+      if (youtubeWatchLaterAuto === true) {
+        const saved = await savedSubtitleKeys();
+        const existing = new Map(queue.map(item => [item.url, item]));
+        const language = await languageFor();
+        for (const item of library.items) {
+          if (item.unavailable) continue;
+          const task = existing.get(item.url) ?? queueItem(item, true);
+          const source = ["site", "manual", language, ...(language === "auto" ? ["en"] : [])]
+            .find(candidate => saved.has(`${candidate}:${item.url}`));
+          if (source && task.status !== "running" && (task.status !== "ready" || task.source !== source)) {
+            updateTask(task, "ready");
+            task.source = source;
+          } else if (!source && task.status === "ready") updateTask(task, "queued");
+          if (!existing.has(item.url)) queue.push(task);
+        }
+      }
+      const membershipChanged = members.size !== youtubeWatchLaterMembers.length || youtubeWatchLaterMembers.some(url => !members.has(url));
+      if (membershipChanged && !library.more) {
+        const membership = await cacheMembership();
+        await manageSubtitleCache({...membership, youtube: members}, "expire", {youtube: new Set(youtubeWatchLaterMembers)});
+      }
+      const stored = {youtubeWatchLaterMembers: [...members],
+        youtubeWatchLaterSync: {ok: true, at: library.syncedAt, more: library.more}};
+      if (JSON.stringify(queue) !== previousQueueJson) stored.watchLaterQueue = queue;
+      await chrome.storage.local.set(stored);
+      if (queue.some(pending)) await ensureQueueAlarm();
+    });
+    void result.then(runQueue).catch(() => {});
+    return result;
   }
 
   async function handleVideoMessage(message, tabId) {
@@ -1049,6 +1132,7 @@
   });
 
   vclStartBatchRecovery(changeQueue);
+  vclStartLaterLibrary({syncBilibili: syncWatchLater, reconcileYouTube, queueSnapshot, changeQueue});
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message?.type?.startsWith("vcl-batch-")) {

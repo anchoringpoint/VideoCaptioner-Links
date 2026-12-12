@@ -42,6 +42,14 @@
   const copyLink = document.createElement("button");
   copyLink.type = "button";
   copyLink.textContent = "复制原视频链接";
+  const later = document.createElement("button");
+  later.type = "button";
+  later.textContent = "稍后再看";
+  later.addEventListener("click", event => {
+    if (!event.isTrusted) return;
+    dismiss(more);
+    globalThis.vclOpenLaterPanel?.();
+  });
   const retry = document.createElement("details");
   retry.className = "vcl-retry";
   retry.hidden = true;
@@ -150,7 +158,7 @@
       if (result !== true) throw new Error(result?.error || "无法打开 UP 主空间。");
     } catch (error) { status.textContent = error.message; }
   });
-  menu.append(notes, batchSpace, copyLink);
+  menu.append(notes, batchSpace, later, copyLink);
   statusText.append(status, metrics);
   statusLine.append(statusText, retry, cancel);
   root.append(toolbar, statusLine, recovery, progress, modelCard);
@@ -588,7 +596,7 @@
     const segments = [...document.querySelectorAll(
       "ytd-transcript-segment-renderer, transcript-segment-view-model",
     )];
-    const lines = segments.filter(segment => segment.getClientRects().length > 0).map(segment => {
+    const lines = segments.filter(youtubeShown).map(segment => {
       const text = segment.querySelector(
         '.segment-text, #segment-text, span[role="text"]:not(.ytwTranscriptSegmentViewModelTimestampA11yLabel)',
       )?.textContent.trim();
@@ -600,6 +608,11 @@
     return lines.length ? {transcript: lines.map(line => line.text).join("\n"), segments: vclNoteSegments(lines)} : null;
   }
 
+  function youtubeShown(node) {
+    if (!node || node.closest('[hidden], [aria-hidden="true"]')) return false;
+    return document.hidden ? getComputedStyle(node).display !== "none" : node.getClientRects().length > 0;
+  }
+
   async function readYouTube(video, signal) {
     const watch = await waitFor(() => {
       const page = document.querySelector("ytd-watch-flexy");
@@ -607,10 +620,10 @@
       const title = page?.querySelector("ytd-watch-metadata h1");
       return title?.textContent.trim() && (!pageId || pageId === video.key) ? page : null;
     }, 5000, signal);
-    if (!watch) throw new Error("YouTube 播放页还在加载，请重试。");
+    if (!watch) throw new Error("YouTube 播放页还在加载，请重试。", {cause: "not-ready"});
 
     const expand = watch.querySelector("#description-inline-expander #expand");
-    if (expand?.getClientRects().length) expand.click();
+    if (youtubeShown(expand)) expand.click();
     let captions = youtubeTranscript();
     if (!captions) {
       const transcriptButton = await waitFor(() =>
@@ -618,7 +631,7 @@
         ?? [...watch.querySelectorAll("#description button")].find(button =>
           /^(show transcript|显示文字稿|显示转录稿|顯示轉錄稿|顯示文字稿)$/i.test(button.textContent.trim())),
       2500, signal);
-      if (!transcriptButton) throw new Error("YouTube 未显示此视频的文字稿入口。");
+      if (!transcriptButton) throw new Error("YouTube 未显示此视频的文字稿入口。", {cause: "no-transcript"});
       transcriptButton.click();
       captions = await waitFor(youtubeTranscript, 10000, signal);
       if (!captions) throw new Error("YouTube 文字稿暂未加载，请重试。");
@@ -793,6 +806,11 @@
     }
     const video = currentVideo();
     if (!video) return;
+    if (message?.type === "vcl-youtube-read-transcript" && video.site === "youtube" && message.url === video.url
+      && !sender.tab && (!sender.url || sender.url === chrome.runtime.getURL("bilibili.js"))) {
+      readYouTube(video, AbortSignal.timeout(17_000)).then(reply, error => reply({error: error.message, reason: error.cause}));
+      return true;
+    }
     if (sender.url === chrome.runtime.getURL("popup.html") && message?.url === video.url) {
       if (message.type === "vcl-popup-context") {
         const record = recordedSubtitle?.key === video.key ? recordedSubtitle : null;
@@ -822,7 +840,8 @@
     const syncChanged = changes.watchLaterSync
       && changes.watchLaterSync.oldValue?.ok !== changes.watchLaterSync.newValue?.ok;
     if (video && (changes.subtitleCacheChangedAt || changes.transcriptionLanguage)) void loadLocalSubtitle(video, true);
-    else if (video?.site === "bilibili" && (changes.watchLaterQueue || changes.watchLaterAuto || syncChanged)) {
+    else if (video && (changes.watchLaterQueue || (video.site === "bilibili" && (changes.watchLaterAuto || syncChanged))
+      || (video.site === "youtube" && changes.youtubeWatchLaterSync))) {
       void loadLocalSubtitle(video);
     }
   });
