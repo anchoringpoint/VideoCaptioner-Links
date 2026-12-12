@@ -20,8 +20,19 @@ const vclEnsureYouTubeControls = (() => {
   }
 
   chrome.runtime.onInstalled.addListener(async () => {
-    const tabs = await chrome.tabs.query({url: origin, status: "complete"});
-    await Promise.all(tabs.map(tab => install(tab.id)));
+    const tabs = await chrome.tabs.query({url: [origin, "https://www.bilibili.com/*"], status: "complete"});
+    await Promise.allSettled(tabs.map(async tab => {
+      await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => {
+        const migrated = document.querySelector('#vcl-later-panel[data-vcl-youtube-later="hover"]');
+        if (migrated) return;
+        for (const id of ["vcl-later-panel", "vcl-later-button", "vcl-yt-later-panel", "vcl-yt-later-button", "vcl-youtube-later-trigger"]) {
+          document.getElementById(id)?.remove();
+        }
+        const menuButtons = document.querySelectorAll("#vcl-copy-control .vcl-more .vcl-menu > button");
+        [...menuButtons].find(button => button.textContent === "稍后再看")?.remove();
+      }}).catch(() => {});
+      if (tab.url?.startsWith("https://www.youtube.com/")) await install(tab.id);
+    }));
   });
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message?.type !== "vcl-youtube-restore-toolbar" || sender.url !== chrome.runtime.getURL("popup.html")

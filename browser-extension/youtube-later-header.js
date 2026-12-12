@@ -10,7 +10,7 @@ function vclMountYouTubeLaterHeader(panel, onOpen) {
   const clock = document.createElement("span");
   clock.setAttribute("aria-hidden", "true");
   trigger.append(clock);
-  panel.dataset.vclYoutubeLater = "";
+  panel.dataset.vclYoutubeLater = "hover";
   let closeTimer;
 
   function place() {
@@ -54,8 +54,11 @@ function vclMountYouTubeLaterHeader(panel, onOpen) {
   trigger.addEventListener("focus", () => { if (trigger.matches(":focus-visible")) open(); });
   trigger.addEventListener("click", event => {
     if (!event.isTrusted) return;
-    if (panel.matches(":popover-open") && event.detail > 0 && !matchMedia("(hover: hover)").matches) close();
-    else open();
+    if (event.detail === 0) open();
+    else if (!matchMedia("(hover: hover)").matches) {
+      if (panel.matches(":popover-open")) close();
+      else open();
+    }
   });
   trigger.addEventListener("keydown", event => {
     if (event.key !== "ArrowDown") return;
@@ -90,13 +93,14 @@ function vclMountYouTubeLaterHeader(panel, onOpen) {
     trigger.after(panel);
   }
 
-  document.addEventListener("yt-navigate-start", () => { if (!hovered()) close(); });
+  document.addEventListener("yt-navigate-start", close);
   document.addEventListener("yt-navigate-finish", mount);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) close(); });
+  window.addEventListener("blur", close);
   const observer = new MutationObserver(() => {
     if (!chrome.runtime?.id) observer.disconnect();
     else if (!trigger.isConnected || !panel.isConnected || trigger.parentElement?.id !== "buttons") mount();
   });
   observer.observe(document.body, {childList: true, subtree: true});
   mount();
-  return open;
 }

@@ -42,14 +42,6 @@
   const copyLink = document.createElement("button");
   copyLink.type = "button";
   copyLink.textContent = "复制原视频链接";
-  const later = document.createElement("button");
-  later.type = "button";
-  later.textContent = "稍后再看";
-  later.addEventListener("click", event => {
-    if (!event.isTrusted) return;
-    dismiss(more);
-    globalThis.vclOpenLaterPanel?.(moreSummary);
-  });
   const retry = document.createElement("details");
   retry.className = "vcl-retry";
   retry.hidden = true;
@@ -158,7 +150,7 @@
       if (result !== true) throw new Error(result?.error || "无法打开 UP 主空间。");
     } catch (error) { status.textContent = error.message; }
   });
-  menu.append(notes, batchSpace, later, copyLink);
+  menu.append(notes, batchSpace, copyLink);
   statusText.append(status, metrics);
   statusLine.append(statusText, retry, cancel);
   root.append(toolbar, statusLine, recovery, progress, modelCard);
@@ -1013,6 +1005,25 @@
     refresh();
     void sendBackground({type: "vcl-cancel-transcription", url: video.url}).catch(() => {});
   }, {capture: true});
+
+  const laterSite = location.hostname === "www.bilibili.com" ? "bilibili"
+    : location.hostname === "www.youtube.com" ? "youtube" : null;
+  if (laterSite) {
+    let removeOnEnd = false;
+    const key = `vclLaterLibrary:${laterSite}`;
+    chrome.storage.local.get(key).then(settings => { removeOnEnd = settings[key]?.autoRemove === true; }).catch(() => {});
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes[key]) removeOnEnd = changes[key].newValue?.autoRemove === true;
+    });
+    document.addEventListener("ended", event => {
+      if (!removeOnEnd || !event.isTrusted || !chrome.runtime?.id) return;
+      const video = vclVideoPage(location.href);
+      const player = document.querySelector(laterSite === "bilibili" ? "#playerWrap video" : "#movie_player video.html5-main-video");
+      if (video?.site === laterSite && player && event.target === player && player.duration > 0) {
+        void sendBackground({type: "vcl-later", action: "watched", site: laterSite, url: video.url}).catch(() => {});
+      }
+    }, true);
+  }
 
   const observer = new MutationObserver(records => {
     // Ignore the extension's own changes and unrelated recommendations, comments and animated controls.

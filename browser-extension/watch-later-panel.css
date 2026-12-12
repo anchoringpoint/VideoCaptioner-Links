@@ -23,7 +23,7 @@
   box-shadow: 0 10px 32px #0003;
 }
 #vcl-later-panel:popover-open { display: flex; flex-direction: column; }
-#vcl-later-panel[data-vcl-youtube-later]:not(:popover-open) { display: none !important; }
+#vcl-later-panel[popover]:not(:popover-open) { display: none !important; }
 #vcl-youtube-later-trigger {
   flex: none;
   display: grid;
