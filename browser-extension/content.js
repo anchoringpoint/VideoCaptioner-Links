@@ -2,6 +2,7 @@
   const LABEL = "复制视频字幕";
   const BACKGROUND_REPLY_TIMEOUT_MS = 28_000;
   const WATCH_LATER_ITEM = ".action-list-item-wrap, .actionlist-item-inner";
+  const countFormat = new Intl.NumberFormat("zh-CN");
   const root = document.createElement("div");
   root.id = "vcl-copy-control";
   const toolbar = document.createElement("div");
@@ -225,12 +226,23 @@
 
   function subtitleStats(result) {
     const count = result.transcript?.replace(/\s/g, "").length;
-    const length = count ? `${new Intl.NumberFormat("zh-CN", {notation: "compact", maximumFractionDigits: 1}).format(count)} 字` : "";
-    if (result.source === "site") return ["✓ 已读取站内字幕", length].filter(Boolean).join(" · ");
-    if (Number.isFinite(result.elapsedMs)) {
-      return `✓ 本地识别完成 · ${(result.elapsedMs / 1000).toFixed(1)}s`;
+    const site = result.source === "site";
+    const countText = count ? `${countFormat.format(count)} 字` : "";
+    const detail = !site && Number.isFinite(result.elapsedMs)
+      ? `${(result.elapsedMs / 1000).toFixed(1)} 秒` : countText;
+    return {source: site ? "站内字幕" : "本地字幕", detail};
+  }
+
+  function showSubtitleStats({source, detail}) {
+    const label = document.createElement("span");
+    label.className = "vcl-subtitle-source";
+    label.textContent = source;
+    metrics.replaceChildren(label);
+    if (detail) {
+      const value = document.createElement("span");
+      value.textContent = detail;
+      metrics.append(value);
     }
-    return ["✓ 本地字幕已就绪", length].filter(Boolean).join(" · ");
   }
 
   function updateRetry() {
@@ -238,7 +250,7 @@
     const failed = Boolean(failedAction && failedAction.key === video?.key);
     recovery.hidden = copy.disabled || !failed;
     retryRead.hidden = video?.site !== "bilibili";
-    retry.hidden = copy.disabled || failed || !recordedSubtitle;
+    retry.hidden = copy.disabled || failed || !recordedSubtitle?.warning;
     if (retry.hidden) retry.open = false;
     for (const button of notes.querySelectorAll("button")) button.disabled = copy.disabled;
   }
@@ -268,7 +280,7 @@
       copy.textContent = "✓ 已复制";
       copyFeedback = setTimeout(resetCopyFeedback, 1700);
       status.textContent = record.warning || "";
-      metrics.textContent = record.stats;
+      showSubtitleStats(record.stats);
     } catch {
       if (currentVideo()?.key === video.key) status.textContent = "请让视频标签页保持在前台，然后重试。";
     }
@@ -304,14 +316,15 @@
           : result?.error ? "AI 网页未能打开。字幕已复制，可以手动粘贴。"
           : "字幕已复制到剪贴板，按 Ctrl+V 粘贴即可。";
       });
-      if (copied && currentVideo()?.key === video.key) metrics.textContent = record.stats;
+      if (copied && currentVideo()?.key === video.key) showSubtitleStats(record.stats);
     } catch {
       if (currentVideo()?.key === video.key) status.textContent = "无法打开 AI 网页或写入剪贴板，请在当前播放页重试。";
     }
   }
 
   function subtitleWarning(result) {
-    return result.degradedSegments ? `${result.degradedSegments} 段识别异常，已在字幕中标注。` : "";
+    return result.source !== "site" && result.degradedSegments
+      ? `${result.degradedSegments} 段识别异常，已在字幕中标注。` : "";
   }
 
   async function loadLocalSubtitle(video, invalidate = false) {
@@ -322,8 +335,10 @@
       if (result.saved) {
         if (jobPhase === "queued") showJob({phase: "ready", ...result.saved});
         else {
+          const previousWarning = recordedSubtitle?.warning;
           rememberSubtitle(result.saved, video);
-          metrics.textContent = recordedSubtitle.stats;
+          if (!status.textContent || status.textContent === previousWarning) status.textContent = recordedSubtitle.warning;
+          showSubtitleStats(recordedSubtitle.stats);
         }
       } else if (invalidate && recordedSubtitle) {
         recordedSubtitle = undefined;
@@ -489,10 +504,6 @@
     dismiss(details);
     details.firstElementChild.focus();
   });
-  new MutationObserver(() => {
-    statusText.title = [status.textContent, metrics.textContent].filter(Boolean).join(" · ");
-  }).observe(statusText, {childList: true, subtree: true, characterData: true});
-
   function scheduleRefresh() {
     needsRefresh = true;
     schedulePlacement();
@@ -688,7 +699,6 @@
     jobPhase = message.phase;
     if (jobPhase === "error" && pendingAction) failedAction = pendingAction;
     else if (jobPhase !== "error") failedAction = undefined;
-    statusText.classList.toggle("vcl-error-text", jobPhase === "error");
     if (jobPhase === "ready") rememberSubtitle(message, currentVideo());
     const foreground = ["resolving", "downloading", "processing"].includes(jobPhase);
     copy.disabled = foreground || ["checking", "priority", "queued", "model-needed"].includes(jobPhase);
@@ -718,8 +728,7 @@
       resolving: "优先处理当前视频，正在查找音轨…",
       downloading: message.step === "model" ? "首次转录 · 正在下载语音模型…" : "优先转录 · 正在下载音轨…",
       queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
-      ready: warning ? `${warning} 已识别的字幕仍可复制。`
-        : message.storageWarning || "",
+      ready: warning || message.storageWarning || "",
       canceled: message.message || "已取消本次请求。",
       error: message.message,
     }[jobPhase] ?? "";
@@ -733,7 +742,7 @@
     updateProgress(message);
     if (!modelCard.hidden) fitPanel(modelCard);
     if (jobPhase === "ready" && recordedSubtitle) {
-      metrics.textContent = recordedSubtitle.stats;
+      showSubtitleStats(recordedSubtitle.stats);
       void completeAction(currentVideo());
     } else if (jobPhase === "error" || jobPhase === "canceled") {
       pendingAction = undefined;
