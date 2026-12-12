@@ -143,8 +143,33 @@ async function readBilibiliSubtitles({query, cid, title, author, description, vi
   return {title, author, description, transcript, segments, language: track.lan || undefined};
 }
 
+async function readWatchLaterInTab() {
+  const tabs = (await chrome.tabs.query({url: "https://www.bilibili.com/*", discarded: false}))
+    .filter(tab => !tab.incognito);
+  const tab = tabs.find(item => item.active) ?? tabs[0];
+  if (!tab) return null;
+  const [{result} = {}] = await chrome.scripting.executeScript({
+    target: {tabId: tab.id},
+    func: async () => {
+      if (location.origin !== "https://www.bilibili.com") return null;
+      const response = await fetch("https://api.bilibili.com/x/v2/history/toview/web?jsonp=jsonp", {
+        credentials: "include", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12_000),
+      });
+      return response.ok ? response.json() : null;
+    },
+  });
+  return result;
+}
+
 async function readWatchLater() {
-  const data = await readJson(new URL("/x/v2/history/toview/web?jsonp=jsonp", API), "include", "no-store");
+  const data = await readJson(new URL("/x/v2/history/toview/web?jsonp=jsonp", API), "include", "no-store")
+    .catch(async error => {
+      if (!["TimeoutError", "TypeError"].includes(error.name)) throw error;
+      const result = await readWatchLaterInTab().catch(() => null);
+      if (result) return result;
+      if (error.name === "TimeoutError") throw error;
+      throw new Error("无法连接 B 站「稍后再看」接口。已保存的字幕仍可使用。");
+    });
   if (data.code === -101) throw new Error("请先在 B 站登录，再同步「稍后再看」。");
   if (data.code !== 0 || !data.data) throw new Error("暂时无法读取 B 站「稍后再看」，请稍后重试。");
   const {list, count} = data.data;
