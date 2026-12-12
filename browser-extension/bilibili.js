@@ -32,7 +32,7 @@ async function readJson(url, credentials = "omit", cache = "default", signal) {
 async function apiData(path, query, credentials, signal) {
   const url = new URL(path, API);
   url.search = new URLSearchParams(query);
-  const result = await readJson(url, credentials, undefined, signal);
+  const result = await readBilibiliApi(url, credentials ?? "omit", "default", signal);
   if (result.code !== 0 || !result.data) {
     const code = Number.isInteger(result.code) ? `（代码 ${result.code}）` : "";
     throw new Error(`B 站未返回所需数据${code}。`);
@@ -64,8 +64,13 @@ function pickSubtitle(tracks) {
 
 function bilibiliRequestProblem(error) {
   if (error.name === "TimeoutError") return "请求超时。";
-  if (error.name === "TypeError") return "连接失败，请检查网络后重试。";
+  if (isBilibiliConnectionFailure(error)) return "连接失败，请检查网络后重试。";
   return error.message || "请求失败。";
+}
+
+function isBilibiliConnectionFailure(error) {
+  return error.name === "TimeoutError"
+    || (error.name === "TypeError" && /failed to fetch|networkerror|load failed/i.test(error.message));
 }
 
 async function bilibiliPart(pageUrl, signal, listEntry) {
@@ -157,33 +162,44 @@ async function readBilibiliSubtitles({query, cid, title, author, description, vi
   return {title, author, description, transcript, segments, language: track.lan || undefined};
 }
 
-async function readWatchLaterInTab() {
+async function readBilibiliApiInTab(url, credentials) {
+  const endpoints = ["/x/v2/history/toview/web", "/x/web-interface/view",
+    "/x/player/pagelist", "/x/player/wbi/v2", "/x/player/playurl"];
+  if (url.origin !== API || !endpoints.includes(url.pathname)) return null;
   const tabs = (await chrome.tabs.query({url: "https://www.bilibili.com/*", discarded: false}))
     .filter(tab => !tab.incognito);
   const tab = tabs.find(item => item.active) ?? tabs[0];
   if (!tab) return null;
   const [{result} = {}] = await chrome.scripting.executeScript({
     target: {tabId: tab.id},
-    func: async () => {
+    args: [url.href, credentials],
+    func: async (address, credentials) => {
       if (location.origin !== "https://www.bilibili.com") return null;
-      const response = await fetch("https://api.bilibili.com/x/v2/history/toview/web?jsonp=jsonp", {
-        credentials: "include", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12_000),
+      const response = await fetch(address, {
+        credentials, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8_000),
       });
-      return response.ok ? response.json() : null;
+      return {status: response.status, data: response.ok ? await response.json() : null};
     },
   });
   return result;
 }
 
+async function readBilibiliApi(url, credentials, cache, signal) {
+  try {
+    return await readJson(url, credentials, cache, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (!isBilibiliConnectionFailure(error)) throw error;
+    const result = await readBilibiliApiInTab(url, credentials).catch(() => null);
+    signal?.throwIfAborted();
+    if (!result) throw error;
+    if (result.data == null) throw new Error(`B 站接口返回 HTTP ${result.status}。`);
+    return result.data;
+  }
+}
+
 async function readWatchLater() {
-  const data = await readJson(new URL("/x/v2/history/toview/web?jsonp=jsonp", API), "include", "no-store")
-    .catch(async error => {
-      if (!["TimeoutError", "TypeError"].includes(error.name)) throw error;
-      const result = await readWatchLaterInTab().catch(() => null);
-      if (result) return result;
-      if (error.name === "TimeoutError") throw error;
-      throw new Error("无法连接 B 站「稍后再看」接口。已保存的字幕仍可使用。");
-    });
+  const data = await readBilibiliApi(new URL("/x/v2/history/toview/web?jsonp=jsonp", API), "include", "no-store");
   if (data.code === -101) throw new Error("请先在 B 站登录，再同步「稍后再看」。");
   if (data.code !== 0 || !data.data) throw new Error("暂时无法读取 B 站「稍后再看」，请稍后重试。");
   const {list, count} = data.data;

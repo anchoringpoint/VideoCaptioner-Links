@@ -171,6 +171,8 @@
         ? `${video.site === "bilibili" ? "zh" : "en"}:${part?.cid ?? ""}:${canonicalUrl}` : undefined;
       if (part && !checkedPart && !requestedLanguage && !(queued?.siteCheckedAt > Date.now() - 600_000)) {
         const subtitles = await readBilibiliSubtitles(part, task.controller.signal).catch(error => {
+          task.controller.signal.throwIfAborted();
+          if (isBilibiliConnectionFailure(error)) return null;
           throw new Error(`无法读取站内字幕。${bilibiliRequestProblem(error)}`);
         });
         if (subtitles) {
@@ -564,7 +566,7 @@
       });
       const subtitles = await readBilibiliSubtitles(part, signal).catch(error => {
         signal.throwIfAborted();
-        if (error.name !== "TimeoutError") throw error;
+        if (!isBilibiliConnectionFailure(error)) throw error;
         subtitleTimedOut = true;
         return null;
       });
@@ -806,11 +808,12 @@
     await syncWatchLater();
   }
 
-  function retryPartialTranscriptionsAfterUpdate() {
+  function retryFailedTranscriptionsAfterUpdate() {
     return serialQueue(async () => {
       const queue = await readQueue();
       const retry = queue.filter(task => task.automatic && task.status === "error"
-        && task.message === PARTIAL_TRANSCRIPTION_MESSAGE);
+        && (task.message === PARTIAL_TRANSCRIPTION_MESSAGE
+          || /^无法读取站内字幕。(?:连接失败|请求超时)/.test(task.message)));
       const resumed = wakeModelTasks(queue, updateTask);
       if (!retry.length && !resumed) return;
       for (const task of retry) {
@@ -850,7 +853,7 @@
   chrome.runtime.onInstalled.addListener(details => {
     const upgraded = details.reason === "update" && details.previousVersion
       && details.previousVersion !== chrome.runtime.getManifest().version;
-    const prepare = upgraded ? retryPartialTranscriptionsAfterUpdate() : Promise.resolve();
+    const prepare = upgraded ? retryFailedTranscriptionsAfterUpdate() : Promise.resolve();
     void prepare.then(startWatching, startWatching).catch(() => {});
   });
   chrome.storage.onChanged.addListener((changes, area) => {
