@@ -198,7 +198,12 @@ async function readBilibiliApi(url, credentials, cache, signal) {
 }
 
 async function readWatchLater() {
-  const data = await readBilibiliApi(new URL("/x/v2/history/toview/web?jsonp=jsonp", API), "include", "no-store");
+  const url = new URL("/x/v2/history/toview/web?jsonp=jsonp", API);
+  let data = await readBilibiliApi(url, "include", "no-store");
+  if (data.code === -101) {
+    const currentTab = await readBilibiliApiInTab(url, "include").catch(() => null);
+    if (currentTab?.data) data = currentTab.data;
+  }
   if (data.code === -101) throw new Error("请先在 B 站登录，再同步「稍后再看」。");
   if (data.code !== 0 || !data.data) throw new Error("暂时无法读取 B 站「稍后再看」，请稍后重试。");
   const {list, count} = data.data;

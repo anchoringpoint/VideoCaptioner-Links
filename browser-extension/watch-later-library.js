@@ -59,6 +59,22 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
 
   async function mutate(site, message) {
     let data = await read(site);
+    if (message.action === "add-card") {
+      const video = vclVideoPage(message.url);
+      if (video?.site !== "youtube" || video.url !== message.url) throw new Error("无法确认视频地址。");
+      const title = typeof message.title === "string" ? message.title.trim().slice(0, 400) : "";
+      const item = {id: video.key, url: video.url, urls: [video.url], title: title || video.url, duration: 0,
+        progress: 0, percent: 0, picture: `https://i.ytimg.com/vi/${video.key}/mqdefault.jpg`};
+      await vclYouTubeLaterAdd(item);
+      data = {...data, items: [data.items.find(row => row.id === item.id) ?? item, ...data.items.filter(row => row.id !== item.id)],
+        removed: data.removed.filter(row => row.id !== item.id), error: ""};
+      await chrome.storage.local.set({[name(site)]: data});
+      void serial(site, async () => {
+        const {youtubeWatchLaterAuto} = await chrome.storage.local.get("youtubeWatchLaterAuto");
+        if (youtubeWatchLaterAuto === true) await reconcileYouTube({...data, more: true, syncedAt: Date.now()});
+      }).catch(() => {});
+      return {added: true};
+    }
     if (message.action === "pin") {
       if (!data.items.some(item => item.id === message.id)) throw new Error("列表已更新，请刷新后重试。");
       const {pins} = await snapshot(site, data);
@@ -129,7 +145,8 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     const fromPage = sender.frameId === 0 && sender.url && vclLaterSite(sender.url) === message.site;
     if (!fromExtension && !fromPage || sender.tab?.incognito) return false;
     const {site, action} = message;
-    if (!["list", "state", "sync", "pin", "enqueue", "save", "settings", "restore", "import", "remove", "watched"].includes(action)) return false;
+    if (!["list", "state", "sync", "pin", "enqueue", "save", "settings", "restore", "import", "remove", "watched", "add-card"].includes(action)) return false;
+    if (action === "add-card" && (!fromPage || site !== "youtube")) return false;
     if (action === "watched" && (!fromPage || vclVideoPage(sender.url)?.url !== message.url)) return false;
     const result = action === "state" ? snapshot(site) : action === "list" || action === "sync"
       ? serial(site, async () => snapshot(site, await sync(site, action === "sync"))) : serial(site, () => mutate(site, message));

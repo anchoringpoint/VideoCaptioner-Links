@@ -152,13 +152,16 @@ async function vclYouTubeLaterAdd(item, choose = false) {
         };
         const visible = node => node.getClientRects().length;
         const saveLabel = /^(save|保存|儲存|储存|收藏)$/i;
-        const metadata = document.querySelector("ytd-watch-metadata");
-        const direct = [...metadata?.querySelectorAll("button") ?? []].find(node => visible(node) && saveLabel.test(node.textContent.trim()));
-        if (direct) direct.click();
-        else {
+        const controls = await wait(() => {
+          const metadata = document.querySelector("ytd-watch-metadata");
+          const direct = [...metadata?.querySelectorAll("button") ?? []].find(node => visible(node) && saveLabel.test(node.textContent.trim()));
           const menu = metadata?.querySelector("#actions ytd-menu-renderer #button-shape button, #actions ytd-menu-renderer yt-icon-button button");
-          if (!menu) return "YouTube 未提供原生保存菜单。";
-          menu.click();
+          return direct || menu ? {direct, menu} : null;
+        });
+        if (!controls) return "YouTube 未提供原生保存菜单，请确认已登录后重试。";
+        if (controls.direct) controls.direct.click();
+        else {
+          controls.menu.click();
           const save = await wait(() => [...document.querySelectorAll("ytd-menu-service-item-renderer")]
             .find(node => visible(node) && saveLabel.test(node.textContent.trim())));
           if (!save) return "未找到原生保存操作。";

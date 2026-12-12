@@ -1,4 +1,3 @@
-#vcl-later-button,
 #vcl-later-panel {
   --vcl-later-ink: var(--yt-spec-text-primary, #151515);
   --vcl-later-muted: var(--yt-spec-text-secondary, #606060);
@@ -9,18 +8,6 @@
   box-sizing: border-box;
   font: 14px/1.4 system-ui, sans-serif;
   color: var(--vcl-later-ink);
-}
-
-#vcl-later-button {
-  flex: none;
-  height: 36px;
-  padding-inline: 11px;
-  border: 0;
-  border-radius: 20px;
-  background: var(--vcl-later-hover);
-  white-space: nowrap;
-  font-weight: 650;
-  cursor: pointer;
 }
 
 #vcl-later-panel {
@@ -45,8 +32,7 @@
   background: var(--vcl-later-hover);
   white-space: nowrap;
 }
-#vcl-later-panel :is(a, button, input, select):focus-visible,
-#vcl-later-button:focus-visible { outline: 2px solid var(--vcl-later-accent); outline-offset: 2px; }
+#vcl-later-panel :is(a, button, input, select, summary):focus-visible { outline: 2px solid var(--vcl-later-accent); outline-offset: 2px; }
 #vcl-later-panel .vcl-later-search,
 #vcl-later-panel footer { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
 #vcl-later-panel .vcl-later-search { border-bottom: 1px solid var(--vcl-later-border); }
@@ -116,6 +102,57 @@
 #vcl-later-panel .vcl-later-actions { padding: 8px 12px; border-top: 1px solid var(--vcl-later-border); }
 #vcl-later-panel .vcl-later-actions summary { cursor: pointer; }
 #vcl-later-panel .vcl-later-actions label { margin-inline-end: 12px; white-space: nowrap; }
+#vcl-later-panel.vcl-later-dropdown {
+  inset: var(--vcl-later-top, 60px) auto auto var(--vcl-later-left, max(8px, calc(100vw - 406px)));
+  width: min(390px, calc(100vw - 16px));
+  max-height: min(580px, calc(100dvh - var(--vcl-later-top, 60px) - 8px));
+  overflow: visible;
+  border-radius: 9px;
+}
+#vcl-later-panel.vcl-later-dropdown .vcl-later-search { padding: 7px 10px; }
+#vcl-later-panel.vcl-later-dropdown input[type="search"] { border: 0; border-radius: 5px; padding-inline: 4px; }
+#vcl-later-panel.vcl-later-dropdown li { grid-template-columns: 104px minmax(0, 1fr); position: relative; }
+#vcl-later-panel.vcl-later-dropdown .vcl-later-item-actions {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  border-radius: 6px;
+  background: var(--vcl-later-bg);
+  opacity: 0;
+  pointer-events: none;
+}
+#vcl-later-panel.vcl-later-dropdown :is(li:hover, li:focus-within) .vcl-later-item-actions,
+#vcl-later-panel.vcl-later-dropdown:has(.vcl-later-actions[open]) .vcl-later-item-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+#vcl-later-panel.vcl-later-dropdown .vcl-later-delete { opacity: 0; pointer-events: none; }
+#vcl-later-panel.vcl-later-dropdown :is(li:hover, li:focus-within) .vcl-later-delete { opacity: 1; pointer-events: auto; }
+#vcl-later-panel.vcl-later-dropdown footer {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 5px;
+}
+#vcl-later-panel.vcl-later-dropdown footer > :is(button, a, details) {
+  margin: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+#vcl-later-panel.vcl-later-dropdown footer > :is(button, a, details):hover { background: var(--vcl-later-hover); }
+#vcl-later-panel.vcl-later-dropdown footer > a,
+#vcl-later-panel.vcl-later-dropdown footer summary { display: block; padding: 6px 3px; }
+#vcl-later-panel .vcl-later-dropdown-sort { position: relative; }
+#vcl-later-panel .vcl-later-dropdown-sort summary { list-style: none; }
+#vcl-later-panel .vcl-later-dropdown-sort summary::-webkit-details-marker { display: none; }
+#vcl-later-panel .vcl-later-dropdown-sort select { position: absolute; bottom: calc(100% + 6px); right: 0; }
+#vcl-later-panel.vcl-later-dropdown .vcl-later-actions:not([open]) { display: none; }
+#vcl-later-panel.vcl-later-dropdown .vcl-later-actions { max-height: min(210px, 30vh); overflow: auto; }
+#vcl-later-panel .vcl-later-native-links { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-block: 8px 2px; }
 #vcl-later-panel :is(.vcl-later-tools, .vcl-later-import) { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px; }
 #vcl-later-panel .vcl-later-import textarea { width: 100%; padding: 6px; resize: vertical; font: inherit; }
 .vcl-later-page { margin: 0; padding: 20px; font: 14px/1.5 system-ui, sans-serif; color: #172028; background: #f3f5f6; }
@@ -139,5 +176,5 @@
 @media (max-width: 440px) {
   #vcl-later-panel { right: 8px; }
   #vcl-later-panel li { grid-template-columns: 78px minmax(0, 1fr) auto; }
-  #vcl-later-button { padding-inline: 6px; font-size: 12px; }
+  #vcl-later-panel.vcl-later-dropdown li { grid-template-columns: 78px minmax(0, 1fr); }
 }

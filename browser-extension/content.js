@@ -48,7 +48,7 @@
   later.addEventListener("click", event => {
     if (!event.isTrusted) return;
     dismiss(more);
-    globalThis.vclOpenLaterPanel?.();
+    globalThis.vclOpenLaterPanel?.(moreSummary);
   });
   const retry = document.createElement("details");
   retry.className = "vcl-retry";

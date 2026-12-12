@@ -16,17 +16,13 @@
   const link = (text, href) => Object.assign(el("a", text), {href, target: "_blank", rel: "noopener noreferrer"});
   const old = ["vcl-yt-later-panel", "vcl-yt-later-button", "vcl-later-panel", "vcl-later-button"];
   if (!workspace) for (const id of old) document.getElementById(id)?.remove();
-  const opener = button("稍后再看");
-  opener.id = "vcl-later-button";
-  opener.setAttribute("aria-controls", "vcl-later-panel");
-  opener.setAttribute("aria-expanded", "false");
-  opener.setAttribute("aria-haspopup", "dialog");
   const panel = el("section");
   panel.id = "vcl-later-panel";
   panel.setAttribute("aria-label", "稍后再看");
   if (!workspace) {
-    panel.setAttribute("popover", "auto");
+    panel.setAttribute("popover", "manual");
     panel.setAttribute("role", "dialog");
+    panel.classList.add("vcl-later-dropdown");
   }
   const tabs = el("nav", "", "vcl-later-tabs");
   tabs.setAttribute("aria-label", "观看平台");
@@ -51,12 +47,19 @@
   for (const [label, value] of [["原列表顺序", "native"], ["原顺序倒序", "reverse"], ["时长从短到长", "short"],
     ["时长从长到短", "long"], ["观看进度优先", "progress"], ["最近发布优先", "published"]]) sort.add(new Option(label, value));
   const sync = button("刷新");
-  const history = button("移除记录");
-  const play = link("播放列表", "");
+  const history = button(workspace ? "移除记录" : "历史");
+  const play = link(workspace ? "播放列表" : "播放", "");
   const official = link("打开原生列表", "");
   const footer = el("footer");
-  footer.append(sort, sync, history, play, official);
   const actions = el("details", "", "vcl-later-actions");
+  const settingsButton = button("设置");
+  const sorting = el("details", "", "vcl-later-dropdown-sort");
+  const manageRemove = button("移除");
+  if (workspace) footer.append(sort, sync, history, play, official);
+  else {
+    sorting.append(el("summary", "排序"), sort);
+    footer.append(settingsButton, history, play, sorting, manageRemove);
+  }
   const tools = el("div", "", "vcl-later-tools");
   const selectVisible = button("全选当前结果");
   const selectWatched = button("选已看完");
@@ -79,7 +82,13 @@
   const autoRemoveLabel = el("label", " 播完自动移除（保留置顶）");
   autoRemoveLabel.prepend(autoRemove);
   actions.append(el("summary", "批量操作与设置"), tools, autoLabel, autoRemoveLabel, importForm);
-  panel.append(tabs, searchRow, notice, list, footer, actions);
+  if (!workspace) {
+    actions.firstElementChild.hidden = true;
+    const nativeTools = el("div", "", "vcl-later-native-links");
+    nativeTools.append(sync, official);
+    actions.append(nativeTools);
+  }
+  panel.append(tabs, searchRow, notice, list, actions, footer);
   (workspace ?? document.body).append(panel);
 
   const initial = () => ({items: [], removed: [], pins: [], queue: []});
@@ -210,7 +219,9 @@
     play.href = !visible[0] ? platform.url : site === "bilibili"
       ? `${platform.url}?${new URLSearchParams(visible[0].id.startsWith("BV") ? {bvid: visible[0].id}
         : {oid: visible[0].id.slice(2)})}` : playback(visible[0]);
-    history.textContent = showingHistory ? "返回列表" : "移除记录";
+    history.textContent = showingHistory ? "返回列表" : workspace ? "移除记录" : "历史";
+    settingsButton.setAttribute("aria-expanded", String(actions.open));
+    manageRemove.setAttribute("aria-expanded", String(actions.open));
     automatic.checked = Boolean(data.automatic);
     autoRemove.checked = Boolean(data.autoRemove);
     for (const control of [sync, automatic, autoRemove, importList, exportList]) control.disabled = working;
@@ -262,7 +273,13 @@
   queue.addEventListener("click", event => { if (event.isTrusted) void request("enqueue", {ids: [...selection]}); });
   sync.addEventListener("click", () => void request("sync"));
   history.addEventListener("click", () => { showingHistory = !showingHistory; feedback = ""; render(); });
-  sort.addEventListener("change", render);
+  sort.addEventListener("change", () => { sorting.open = false; render(); });
+  settingsButton.addEventListener("click", () => { actions.open = !actions.open; });
+  manageRemove.addEventListener("click", () => {
+    if (showingHistory) showingHistory = false;
+    actions.open = true;
+    render();
+  });
   search.addEventListener("input", render);
   actions.addEventListener("toggle", render);
   automatic.addEventListener("change", event => { if (event.isTrusted) void request("settings", {enabled: automatic.checked}); });
@@ -288,17 +305,25 @@
     if (ids.length) void request("import", {ids});
   });
 
-  function open() {
-    if (!chrome.runtime?.id) return;
-    if (!panel.matches(":popover-open")) panel.showPopover();
-    search.focus();
-    void request("list");
+  let trigger;
+  function place() {
+    const anchor = trigger?.getBoundingClientRect();
+    if (!anchor?.width) return;
+    const width = Math.min(390, innerWidth - 16);
+    const side = site === "youtube" && anchor.left < 290 && anchor.right + width + 16 < innerWidth;
+    const left = side ? anchor.right + 8 : Math.min(innerWidth - width - 8, Math.max(8, anchor.right - width));
+    const top = side ? Math.min(anchor.top, Math.max(8, innerHeight - 360)) : anchor.bottom + 8;
+    panel.style.setProperty("--vcl-later-left", `${Math.round(left)}px`);
+    panel.style.setProperty("--vcl-later-top", `${Math.round(Math.min(Math.max(top, 8), Math.max(8, innerHeight - 320)))}px`);
   }
 
-  function attachHeader() {
-    if (siteOnPage !== "youtube" || !chrome.runtime?.id) return;
-    const host = document.querySelector("ytd-masthead #end");
-    if (host && opener.parentElement !== host) host.prepend(opener);
+  function open(anchor) {
+    if (!chrome.runtime?.id) return;
+    trigger = anchor;
+    place();
+    if (!panel.matches(":popover-open")) panel.showPopover();
+    search.focus({preventScroll: true});
+    void request("list");
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -321,13 +346,36 @@
         void chrome.runtime.sendMessage({type: "vcl-later", action: "watched", site, url: video.url}).catch(() => {});
       }
     }, true);
-    opener.addEventListener("click", () => panel.matches(":popover-open") ? panel.hidePopover() : open());
-    panel.addEventListener("toggle", () => opener.setAttribute("aria-expanded", String(panel.matches(":popover-open"))));
+    window.addEventListener("click", event => {
+      if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey
+        || event.altKey || event.shiftKey || !(event.target instanceof Element) || panel.contains(event.target)) return;
+      const link = event.target.closest("a");
+      if (!link) return;
+      const href = link.hasAttribute("href") ? link.href : "";
+      const isLater = site === "youtube" ? Boolean(href && vclYouTubeLaterPage(href))
+        : Boolean(href && vclWatchLaterPage(new URL(href))) || link.matches(".right-entry__item-trigger, .right-entry__outside")
+          && /^稍[后後]再看$/.test(link.querySelector(".right-entry-text")?.textContent.trim() ?? "");
+      const area = site === "youtube" ? "ytd-guide-renderer, ytd-mini-guide-renderer, ytd-browse, ytd-masthead"
+        : "header, .bili-header, #bili-header-container, .right-entry";
+      if (!isLater || !link.closest(area)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (panel.matches(":popover-open") && trigger === link) panel.hidePopover();
+      else open(link);
+    }, true);
+    document.addEventListener("pointerdown", event => {
+      if (panel.matches(":popover-open") && !panel.contains(event.target) && !trigger?.contains(event.target)) panel.hidePopover();
+    }, true);
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !panel.matches(":popover-open")) return;
+      event.stopPropagation();
+      panel.hidePopover();
+      trigger?.focus({preventScroll: true});
+    }, true);
+    panel.addEventListener("toggle", () => { if (!panel.matches(":popover-open")) sorting.open = false; });
     document.addEventListener("yt-navigate-finish", () => {
       if (panel.matches(":popover-open")) panel.hidePopover();
-      attachHeader();
     });
-    new MutationObserver(() => { if (!opener.isConnected) attachHeader(); }).observe(document.body, {childList: true, subtree: true});
-    attachHeader();
+    window.addEventListener("resize", () => { if (panel.matches(":popover-open")) place(); });
   }
 })();

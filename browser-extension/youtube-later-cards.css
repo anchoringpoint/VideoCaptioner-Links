@@ -1,0 +1,59 @@
+.vcl-later-thumbnail { position: relative; }
+
+.vcl-later-card-button {
+  position: absolute;
+  z-index: 5;
+  inset: var(--vcl-card-top, 6px) auto auto var(--vcl-card-right, calc(100% - 6px));
+  transform: translateX(-100%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  max-width: max-content;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: #121212e8;
+  color: #fff;
+  font: 600 12px/1.25 system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.vcl-later-card-button[hidden] { display: none; }
+.vcl-later-card-button > svg { flex: none; width: 16px; height: 16px; }
+.vcl-later-card-host:is(:hover, :focus-within) > .vcl-later-card-button,
+.vcl-later-card-button:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.vcl-later-card-button:hover { background: #252525; }
+.vcl-later-card-button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.vcl-later-card-button[aria-busy="true"] { cursor: progress; }
+.vcl-later-card-button[data-saved="true"] { color: #c9f1d7; }
+
+.vcl-later-card-feedback {
+  position: fixed;
+  z-index: 2200;
+  inset: auto 16px 16px auto;
+  box-sizing: border-box;
+  max-width: min(330px, calc(100vw - 32px));
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #212121;
+  color: #fff;
+  font: 14px/1.4 system-ui, sans-serif;
+  box-shadow: 0 4px 18px #0003;
+}
+.vcl-later-card-feedback[hidden] { display: none; }
+
+@media (hover: none) {
+  .vcl-later-card-button { opacity: 1; pointer-events: auto; }
+  .vcl-later-card-button > span { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vcl-later-card-button { transition: none; }
+}
