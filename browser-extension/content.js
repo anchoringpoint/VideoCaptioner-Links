@@ -160,6 +160,7 @@
   const playerResize = new ResizeObserver(schedulePlacement);
   const biliHeaderSelector = ".video-info-container, #viewbox_report";
   const biliAnchorSelector = `${biliHeaderSelector}, #playerWrap`;
+  const youtubeHostSelector = "ytd-watch-metadata, #above-the-fold, #below";
   const collectionSelector = "#multi_page, .video-pod, .action-list-item-wrap";
   summarize.title = summarize.textContent;
   copy.title = LABEL;
@@ -400,25 +401,41 @@
       void sendBackground({type: "vcl-video-navigated"}).catch(() => {});
       if (video) void loadLocalSubtitle(video);
     }
-    const anchor = page && (page.site === "bilibili"
-      ? document.querySelector(biliHeaderSelector) ?? document.querySelector("#playerWrap")
-      : document.querySelector("ytd-watch-flexy #player, ytd-watch-flexy #player-container-outer, ytd-player"));
+    activeSite = page?.site;
+    const anchor = activeSite === "bilibili"
+      ? document.querySelector(biliHeaderSelector) ?? document.querySelector("#playerWrap") : null;
     if (anchor !== playerAnchor) {
       playerResize.disconnect();
       if (anchor) playerResize.observe(anchor);
       playerAnchor = anchor;
     }
-    if (page || (listPage && !more.hidden)) {
-      activeSite = page?.site;
-      placeControls(anchor, activeSite);
-    }
-    else {
+    if (activeSite === "youtube") mountYouTubeControls();
+    else if (page || (listPage && !more.hidden)) placeControls(anchor, activeSite);
+    else root.remove();
+  }
+
+  function mountYouTubeControls() {
+    const watch = document.querySelector("ytd-watch-flexy:not([hidden])");
+    const metadata = watch?.querySelector("ytd-watch-metadata");
+    const below = watch?.querySelector("#primary-inner > #below");
+    const host = [metadata?.querySelector("#above-the-fold"), metadata, below]
+      .find(node => node?.offsetWidth > 0);
+    if (!host) {
       root.remove();
+      return;
     }
+    root.classList.add("vcl-youtube-inline");
+    if (root.parentElement !== host) host.prepend(root);
+    placeYouTubeControls();
+  }
+
+  function placeYouTubeControls() {
+    root.hidden = Boolean(document.fullscreenElement);
+    fitOpenPanels();
   }
 
   function placeControls(anchor, site) {
-    // Never insert siblings into the site's application tree. It may still be reconciling server markup.
+    // Keep Bilibili's server-rendered layout intact during startup.
     const box = anchor?.getBoundingClientRect();
     const anchored = Boolean(box?.width && box.height && box.left < innerWidth - 8 && box.right > 8);
     const width = anchored ? Math.min(280, Math.floor(box.left) - 16) : 0;
@@ -430,11 +447,6 @@
         placement = {left: Math.floor(box.left) - columnWidth - 8,
           top: Math.round(playerTop), width: columnWidth};
       }
-    } else if (width >= 250) {
-      placement = {left: Math.round(box.left) - width - 8, top: Math.round(box.top), width};
-    } else if (anchored && site === "youtube") {
-      const left = Math.max(8, Math.round(box.left));
-      placement = {left, top: Math.round(box.bottom) + 8, width: Math.min(256, innerWidth - left - 8, box.width)};
     }
     if (root.parentNode !== document.body) document.body.append(root);
     // Video controls scroll with their page anchor, including when the site docks the player.
@@ -451,11 +463,14 @@
       root.style.removeProperty("top");
       root.style.removeProperty("width");
     }
-    if (!root.hidden) {
-      if (more.open) fitPanel(menu);
-      if (retry.open) fitPanel(languages);
-      if (!modelCard.hidden) fitPanel(modelCard);
-    }
+    fitOpenPanels();
+  }
+
+  function fitOpenPanels() {
+    if (root.hidden) return;
+    if (more.open) fitPanel(menu);
+    if (retry.open) fitPanel(languages);
+    if (!modelCard.hidden) fitPanel(modelCard);
   }
 
   function fitPanel(panel) {
@@ -518,7 +533,8 @@
         needsRefresh = false;
         refresh();
       } else if (root.isConnected) {
-        placeControls(playerAnchor, activeSite);
+        if (activeSite === "youtube") placeYouTubeControls();
+        else placeControls(playerAnchor, activeSite);
       }
     });
   }
@@ -939,6 +955,14 @@
     // Ignore the extension's own changes and unrelated recommendations, comments and animated controls.
     for (const {target, addedNodes} of records) {
       if (target === root || root.contains(target)) continue;
+      if (activeSite === "youtube") {
+        if (target.matches?.(youtubeHostSelector) || [...addedNodes].some(node =>
+          node.matches?.(youtubeHostSelector) || node.querySelector?.(youtubeHostSelector))) {
+          scheduleRefresh();
+          break;
+        }
+        continue;
+      }
       if (!playerAnchor?.isConnected && currentVideo()
         || playerAnchor?.contains(target)
         || activeSite === "bilibili" && (target.closest?.(collectionSelector)
@@ -951,11 +975,12 @@
   });
   observer.observe(document.body, {childList: true, subtree: true});
   document.addEventListener("yt-navigate-finish", scheduleRefresh);
+  document.addEventListener("yt-page-data-updated", scheduleRefresh);
   document.addEventListener("fullscreenchange", schedulePlacement);
   window.addEventListener("popstate", scheduleRefresh);
   window.addEventListener("hashchange", scheduleRefresh);
   window.navigation?.addEventListener("currententrychange", scheduleRefresh);
   window.addEventListener("scroll", schedulePlacement, {capture: true, passive: true});
-  window.addEventListener("resize", schedulePlacement);
+  window.addEventListener("resize", scheduleRefresh);
   refresh();
 })();

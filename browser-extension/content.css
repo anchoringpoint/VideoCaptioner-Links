@@ -63,6 +63,12 @@ body[data-theme="dark"] #vcl-copy-control {
   max-width: calc(100vw - 24px);
 }
 
+#vcl-copy-control.vcl-youtube-inline {
+  position: relative;
+  z-index: 1;
+  margin-block-end: 8px;
+}
+
 #vcl-copy-control .vcl-toolbar {
   display: flex;
   flex-wrap: wrap;
