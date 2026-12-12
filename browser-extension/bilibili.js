@@ -67,8 +67,12 @@ async function bilibiliPart(pageUrl, signal) {
 
   const id = match[1];
   const query = id.startsWith("BV") ? {bvid: id} : {aid: id.slice(2)};
-  const video = await apiData("/x/web-interface/view", query, undefined, signal);
   const pageNumber = Number(pageUrl.searchParams.get("p") || 1);
+  const video = await apiData("/x/web-interface/view", query, undefined, signal).catch(async () => {
+    signal?.throwIfAborted();
+    const pages = await apiData("/x/player/pagelist", query, undefined, signal);
+    return {pages, title: pages[0]?.part};
+  });
   const part = video.pages?.find(page => page.page === pageNumber);
   const cid = part?.cid ?? (pageNumber === 1 ? video.cid : undefined);
   if (!cid) throw new Error("未找到当前分 P，请确认视频链接。");
