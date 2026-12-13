@@ -142,7 +142,33 @@
     return (!audioOnly && await vclReadYouTubeCaption(result, language)) || audioFromYouTubePlayer(result);
   }
 
-  async function prepareYouTubeMedia(video, language, tabId, audioOnly = false, previousClient) {
+  async function findYouTubePlaybackTab(video, tabId) {
+    const tabs = tabId === undefined ? await readyYouTubeTabs() : [await chrome.tabs.get(tabId).catch(() => null)];
+    return tabs.find(tab => vclVideoPage(tab?.url)?.url === video.url);
+  }
+
+  async function mediaFromYouTubeTab(playing, video, language, audioOnly) {
+    if (!audioOnly && await vclEnsureYouTubeControls(playing.id)) {
+      const result = await chrome.tabs.sendMessage(playing.id, {type: "vcl-youtube-read-transcript", url: video.url},
+        {frameId: 0}).catch(() => null);
+      const current = await chrome.tabs.get(playing.id).catch(() => null);
+      if (result?.transcript && vclVideoPage(current?.url)?.url === video.url) return result;
+    }
+    return readYouTubePageMedia(playing.id, video, language, audioOnly).catch(() => null);
+  }
+
+  async function prepareYouTubeMedia(video, language, {tabId, audioOnly = false, previousClient, triedUrls = []} = {}) {
+    const attempted = new Set(triedUrls);
+    const untried = media => {
+      if (!media?.youtube) return media;
+      const tracks = media.tracks.filter(track => !attempted.has(track.url));
+      return tracks.length ? {...media, tracks} : null;
+    };
+    const playing = await findYouTubePlaybackTab(video, tabId);
+    if (playing) {
+      const media = untried(await mediaFromYouTubeTab(playing, video, language, audioOnly));
+      if (media) return media;
+    }
     let needsPage = false;
     let lastFailure;
     const clients = [...VCL_YOUTUBE_CLIENTS].sort((a, b) => Number(a.id === previousClient) - Number(b.id === previousClient));
@@ -152,23 +178,11 @@
         const status = player?.playabilityStatus?.status;
         if (["LOGIN_REQUIRED", "UNPLAYABLE"].includes(status)) needsPage = true;
         if (status !== "OK" || player.videoDetails?.videoId !== video.key || player.videoDetails.isLive) continue;
-        const media = (!audioOnly && await vclReadYouTubeCaption(player, language)) || audioFromYouTubePlayer(player);
+        const media = (!audioOnly && await vclReadYouTubeCaption(player, language)) || untried(audioFromYouTubePlayer(player));
         if (media) return media.youtube ? {...media, clientId: client.id} : media;
       } catch (error) {
         lastFailure = error;
       }
-    }
-    const playing = tabId === undefined ? (await readyYouTubeTabs()).find(tab => vclVideoPage(tab.url)?.url === video.url)
-      : {id: tabId};
-    if (playing) {
-      if (!audioOnly && await vclEnsureYouTubeControls(playing.id)) {
-        const result = await chrome.tabs.sendMessage(playing.id, {type: "vcl-youtube-read-transcript", url: video.url},
-          {frameId: 0}).catch(() => null);
-        const current = await chrome.tabs.get(playing.id).catch(() => null);
-        if (result?.transcript && vclVideoPage(current?.url)?.url === video.url) return result;
-      }
-      const media = await readYouTubePageMedia(playing.id, video, language, audioOnly).catch(() => null);
-      if (media) return media;
     }
     if (!needsPage && lastFailure) {
       throw new Error("读取 YouTube 播放信息超时或连接中断。请稍后重试。");
@@ -227,7 +241,7 @@
       if (needsVideoInfo) await showState(tabId, video.url, {phase: "resolving"});
       const media = part ? await bilibiliAudio(part, lowUsage).catch(error => {
         throw new Error(`无法获取 B 站音轨地址。${bilibiliRequestProblem(error)}`);
-      }) : await prepareYouTubeMedia(video, language, tabId, Boolean(requestedLanguage));
+      }) : await prepareYouTubeMedia(video, language, {tabId, audioOnly: Boolean(requestedLanguage)});
       if (media.transcript) {
         await saveSubtitle(cacheKeys, "site", media);
         return {ready: true, source: "site"};
@@ -240,7 +254,10 @@
       }
       if (video.site === "bilibili") await audioReferer(media.urls);
       if (task.canceled) return {canceled: true};
-      if (media.youtube) media.title ||= queued?.title;
+      if (media.youtube) {
+        media.title ||= queued?.title;
+        media.audioOnly = Boolean(requestedLanguage);
+      }
       const response = await jobPage("start", {
         id: task.id, tabId, url: video.url, media,
         language, source, cacheKeys, queued: Boolean(queued),
@@ -354,7 +371,7 @@
       }
       return;
     }
-    const source = job.source ?? job.language;
+    const source = state.source ?? job.source ?? job.language;
     const task = job.queued ? queue.find(item => item.id === job.id && item.status === "running")
       : state.phase === "ready" && queue.find(item => job.cacheKeys.includes(item.url));
     if (task || !job.queued) {
@@ -368,7 +385,16 @@
         }
       }
       if (task) {
-        if (state.phase === "error" || state.storageWarning) {
+        if (state.code === "youtube-media-forbidden") {
+          const playing = await findYouTubePlaybackTab(vclVideoPage(job.url));
+          if (playing && playing.id !== state.checkedTabId) updateTask(task, "queued");
+          else {
+            updateTask(task, "error", state.message);
+            task.waitingForYouTubeVideo = true;
+          }
+          delete task.retryAt;
+          delete task.failures;
+        } else if (state.phase === "error" || state.storageWarning) {
           updateTask(task, "error", state.message || state.storageWarning
             || "后台转录失败，请重试。");
         } else {
@@ -883,7 +909,7 @@
           if (task.waitingForYouTubeTab) return true;
           if (task.status !== "error") return false;
           if (task.waitingForYouTubeVideo) return true;
-          return /^(?:No tab with id:|平台页面没有加载完成|YouTube 播放页(?:尚未就绪|还在加载)|请保留一个已加载的 YouTube 标签页|无法连接音轨下载服务器|音轨下载失败|本机 yt-dlp|暂未取得 YouTube 文字稿|无法直接读取 YouTube 音轨)/i.test(task.message);
+          return /^(?:No tab with id:|平台页面没有加载完成|YouTube 播放页(?:尚未就绪|还在加载)|请保留一个已加载的 YouTube 标签页|无法连接音轨下载服务器|(?:YouTube )?音轨下载失败|本机 yt-dlp|暂未取得 YouTube 文字稿|无法直接读取 YouTube 音轨)/i.test(task.message);
         }
         if (!task.automatic || task.status !== "error") return false;
         return task.message === PARTIAL_TRANSCRIPTION_MESSAGE
@@ -1254,7 +1280,16 @@
     if (message?.type === "vcl-offscreen-refresh-youtube" && sender.url === offscreenPage) {
       const video = vclVideoPage(message.url);
       if (video?.site !== "youtube") return false;
-      prepareYouTubeMedia(video, "auto", undefined, true, message.clientId).then(result => reply(result.tracks ?? []), () => reply([]));
+      findYouTubePlaybackTab(video).then(async playing => {
+        const checkedTabId = playing?.id;
+        const media = await prepareYouTubeMedia(video, message.language, {
+          tabId: checkedTabId,
+          audioOnly: message.audioOnly === true,
+          previousClient: message.clientId,
+          triedUrls: message.triedUrls,
+        }).catch(() => null);
+        return {media, checkedTabId};
+      }).then(reply, () => reply(null));
       return true;
     }
     if (fromOptions && ["vcl-cache-stats", "vcl-cache-clear"].includes(message?.type)) {
@@ -1300,7 +1335,10 @@
     }
   });
   chrome.tabs.onActivated.addListener(({tabId}) => {
-    void chrome.tabs.get(tabId).then(tab => syncOnWatchLaterOpen(tab.url)).catch(() => {});
+    void chrome.tabs.get(tabId).then(tab => {
+      syncOnWatchLaterOpen(tab.url);
+      if (!tab.incognito && tab.status === "complete") resumeYouTubeOnTabOpen(tab.url);
+    }).catch(() => {});
   });
   chrome.tabs.onRemoved.addListener(tabId => { void cancel(tabId, null, true).catch(() => {}); });
 })();

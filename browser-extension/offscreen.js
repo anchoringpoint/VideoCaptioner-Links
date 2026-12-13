@@ -137,7 +137,10 @@ async function downloadTrack(job, url, type, rangeRequest) {
         if (address.protocol !== "https:" || !address.hostname.endsWith(".googlevideo.com")
           || address.pathname !== "/videoplayback") throw new Error("音轨返回了非 YouTube 下载地址。");
       }
-      if (!response.ok || !response.body) throw new Error(`音轨下载失败（HTTP ${response.status}）。`);
+      if (!response.ok || !response.body) {
+        const cause = job.media.youtube && response.status === 403 ? "youtube-media-forbidden" : undefined;
+        throw new Error(`音轨下载失败（HTTP ${response.status}）。`, {cause});
+      }
       resetTimeout(45_000);
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
       if (response.status === 206) {
@@ -238,6 +241,8 @@ async function decodeYouTube(job) {
   const signal = job.controller.signal;
   const tried = new Set();
   let lastError;
+  let forbidden = false;
+  let checkedTabId;
   let tracks = job.media.tracks;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     for (const track of tracks) {
@@ -248,19 +253,29 @@ async function decodeYouTube(job) {
         const blob = await downloadYouTubeTrack(job, track);
         signal.throwIfAborted();
         await report(job, {phase: "processing", step: "decoding"});
-        return await decodeTrack(blob);
+        return {samples: await decodeTrack(blob)};
       } catch (error) {
         signal.throwIfAborted();
         lastError = error;
+        forbidden ||= error.cause === "youtube-media-forbidden";
       }
     }
     if (attempt === 0 && tracks.length) {
-      tracks = await chrome.runtime.sendMessage({
+      const refreshed = await chrome.runtime.sendMessage({
         type: "vcl-offscreen-refresh-youtube", url: job.url, clientId: job.media.clientId,
-      }).catch(() => []);
+        language: job.language, audioOnly: job.media.audioOnly, triedUrls: [...tried],
+      }).catch(() => null);
+      checkedTabId = refreshed?.checkedTabId;
+      if (refreshed?.media?.transcript) return {caption: refreshed.media};
+      tracks = refreshed?.media?.tracks ?? [];
     }
   }
   signal.throwIfAborted();
+  if (forbidden) {
+    const message = "YouTube 拒绝下载音轨（HTTP 403）。" + (checkedTabId === undefined
+      ? "打开对应播放页后，扩展会自动重试。" : "当前播放页的字幕和音轨暂不可读取，可重新打开视频或导入文件。");
+    return {failure: {phase: "error", code: "youtube-media-forbidden", checkedTabId, message}};
+  }
   throw new Error(lastError?.name === "Error" ? `YouTube ${lastError.message} 可在视频页重试，或导入音视频转录。`
     : "无法直接读取 YouTube 音轨。可在播放页重试，或导入音视频转录。");
 }
@@ -410,8 +425,13 @@ async function run(job) {
     await pauseAtBoundary(job);
     let samples;
     if (job.media.youtube) {
-      samples = await decodeYouTube(job);
+      const decoded = await decodeYouTube(job);
       signal.throwIfAborted();
+      if (decoded.failure || decoded.caption) {
+        await report(job, decoded.failure ?? {...decoded.caption, phase: "ready", source: "site"});
+        return;
+      }
+      samples = decoded.samples;
       await pauseAtBoundary(job);
     } else {
       const blob = job.local ? await vclLocalMedia(job.id) : await download(job);
