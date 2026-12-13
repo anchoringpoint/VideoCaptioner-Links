@@ -264,18 +264,30 @@
     const playing = tabs.find(tab => vclVideoPage(tab.url)?.key === video.key);
     const source = playing ?? tabs.find(tab => tab.active) ?? tabs[0];
     if (!source) throw new Error("请保留一个已加载的 YouTube 标签页，稍后再看任务会重试。");
-    const [page] = await chrome.scripting.executeScript({
-      target: {tabId: source.id}, func: vclReadYouTubeBackground, args: [video.key, language],
-    }).catch(() => []);
-    if (page?.result?.transcript) return page.result;
+    let response;
+    try {
+      const [page] = await chrome.scripting.executeScript({
+        target: {tabId: source.id}, func: vclReadYouTubeBackground, args: [video.key, language],
+      });
+      response = page?.result;
+    } catch (error) {
+      const message = error.message || "";
+      const problem = /no tab|frame.*removed/i.test(message) ? "读取时 YouTube 标签页已关闭或切换，将自动重试。"
+        : /permission|cannot access/i.test(message) ? "扩展需要 YouTube 网站访问权限。请在 Edge 扩展菜单授权后重试。"
+          : "读取 YouTube 视频资料超时或连接中断，将自动重试。";
+      response = {error: problem};
+    }
+    if (response?.transcript) return response;
     if (playing && await vclEnsureYouTubeControls(playing.id)) {
       const result = await chrome.tabs.sendMessage(playing.id, {type: "vcl-youtube-read-transcript", url: video.url},
         {frameId: 0}).catch(() => null);
-      if (result?.transcript) return result;
+      const current = await chrome.tabs.get(playing.id).catch(() => null);
+      if (result?.transcript && vclVideoPage(current?.url)?.key === video.key) return result;
       const audio = await youtubeAudio(playing.id, video).catch(() => null);
       if (audio) return audio;
     }
-    const audio = audioFromYouTubePlayer(page?.result);
+    if (response?.error) throw new Error(response.error);
+    const audio = audioFromYouTubePlayer(response);
     if (audio) return audio;
     throw new Error("暂未取得 YouTube 文字稿或可直接读取的音轨。可打开该视频后重试。", {cause: "youtube-audio-unavailable"});
   }
@@ -300,6 +312,7 @@
       delete task.source;
       delete task.degradedSegments;
     }
+    delete task.waitingForYouTubeVideo;
     if (status === "error" && task.automatic) {
       const step = Math.min(task.failures ?? 0, retryMinutes.length - 1);
       task.retryAt = Date.now() + retryMinutes[step] * 60_000;
@@ -468,7 +481,10 @@
         ? automaticAllowed(task, settings) && (pending(task) || (task.status === "error" && task.retryAt <= now))
         : pending(task));
       if (!item) {
-        await chrome.alarms.clear(queueAlarm);
+        const retryingYouTube = queue.some(task => task.automatic && task.status === "error" && task.retryAt > now
+          && vclVideoPage(task.url)?.site === "youtube" && automaticAllowed(task, settings));
+        if (retryingYouTube) await ensureQueueAlarm();
+        else await chrome.alarms.clear(queueAlarm);
         void closeIdle();
         return;
       }
@@ -478,7 +494,11 @@
       const result = await start(undefined, vclVideoPage(item.url), item);
       if (result.ok) return;
       updateTask(item, modelQueueStatus(result), result.error);
-      if (result.code === "youtube-audio-unavailable") delete item.retryAt;
+      if (result.code === "youtube-audio-unavailable") {
+        item.waitingForYouTubeVideo = true;
+        delete item.retryAt;
+        delete item.failures;
+      }
       if (result.ready) {
         item.source = result.source;
         item.degradedSegments = result.degradedSegments;
@@ -847,10 +867,15 @@
   function retryFailedTranscriptionsAfterUpdate() {
     return serialQueue(async () => {
       const queue = await readQueue();
-      const retry = queue.filter(task => task.automatic && task.status === "error"
-        && (task.message === PARTIAL_TRANSCRIPTION_MESSAGE
+      const retry = queue.filter(task => {
+        if (!task.automatic || task.status !== "error") return false;
+        if (vclVideoPage(task.url)?.site === "youtube") {
+          return /^(?:No tab with id:|平台页面没有加载完成|YouTube 播放页(?:尚未就绪|还在加载))/i.test(task.message);
+        }
+        return task.message === PARTIAL_TRANSCRIPTION_MESSAGE
           || /^无法读取站内字幕。(?:连接失败|请求超时)/.test(task.message)
-          || task.message === "无法连接音轨下载服务器，请检查网络后重试。"));
+          || task.message === "无法连接音轨下载服务器，请检查网络后重试。";
+      });
       const resumed = wakeModelTasks(queue, updateTask);
       if (!retry.length && !resumed) return;
       for (const task of retry) {
@@ -868,6 +893,21 @@
     if (now - lastWatchLaterOpenSync < WATCH_LATER_OPEN_SYNC_MS) return;
     lastWatchLaterOpenSync = now;
     void startWatching().catch(() => {});
+  }
+
+  function retryOnYouTubeVideoOpen(address) {
+    const video = vclVideoPage(address);
+    if (video?.site !== "youtube") return;
+    void serialQueue(async () => {
+      const settings = await chrome.storage.local.get(["watchLaterQueue", ...queueSettings]);
+      const queue = settings.watchLaterQueue ?? [];
+      const task = queue.find(item => item.url === video.url && item.automatic
+        && item.status === "error" && item.waitingForYouTubeVideo);
+      if (!task || !automaticAllowed(task, settings)) return false;
+      updateTask(task, "queued");
+      await saveQueue(queue);
+      return true;
+    }).then(retry => { if (retry) void runQueue().catch(() => {}); }).catch(() => {});
   }
 
   chrome.webRequest.onCompleted.addListener(details => {
@@ -891,7 +931,10 @@
     const upgraded = details.reason === "update" && details.previousVersion
       && details.previousVersion !== chrome.runtime.getManifest().version;
     const prepare = upgraded ? retryFailedTranscriptionsAfterUpdate() : Promise.resolve();
-    void prepare.then(startWatching, startWatching).catch(() => {});
+    void prepare.finally(() => {
+      void startWatching().catch(() => {});
+      if (upgraded) void runQueue().catch(() => {});
+    }).catch(() => {});
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.backgroundTranscriptionMode) {
@@ -1229,6 +1272,9 @@
     if (change.status === "loading") void cancel(tabId, null, true).catch(() => {});
     else if (change.url) void cancel(tabId, videoUrl(change.url), true).catch(() => {});
     syncOnWatchLaterOpen(change.url ?? (change.status === "complete" ? tab.url : undefined));
+    if (!tab.incognito && tab.status === "complete" && (change.url || change.status === "complete")) {
+      retryOnYouTubeVideoOpen(tab.url);
+    }
   });
   chrome.tabs.onActivated.addListener(({tabId}) => {
     void chrome.tabs.get(tabId).then(tab => syncOnWatchLaterOpen(tab.url)).catch(() => {});

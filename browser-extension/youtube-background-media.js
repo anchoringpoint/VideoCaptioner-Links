@@ -3,7 +3,9 @@ async function vclReadYouTubeBackground(videoId, language) {
   if (location.origin !== origin || !/^[\w-]{11}$/.test(videoId)) return null;
   const signal = AbortSignal.timeout(12_000);
   const response = await fetch(`/watch?v=${videoId}`, {credentials: "same-origin", signal});
-  if (!response.ok || new URL(response.url).origin !== origin) return null;
+  if (!response.ok) return {error: `读取 YouTube 视频资料失败（HTTP ${response.status}）。`};
+  const address = new URL(response.url);
+  if (address.origin !== origin || address.pathname !== "/watch" || address.searchParams.get("v") !== videoId) return null;
   const html = await response.text();
   const marker = /(?:\bytInitialPlayerResponse|\["ytInitialPlayerResponse"\])\s*=\s*(?=\{)/.exec(html);
   if (!marker) return null;
