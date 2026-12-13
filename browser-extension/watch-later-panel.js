@@ -91,7 +91,7 @@
     nativeTools.append(sync, official);
     actions.append(nativeTools);
   }
-  panel.append(tabs, searchRow, notice, list, actions, footer);
+  panel.append(tabs, searchRow, ...(youtubeHeader ? [list, notice] : [notice, list]), actions, footer);
   if (!youtubeHeader) (workspace ?? document.body).append(panel);
 
   const initial = () => ({items: [], removed: [], pins: [], queue: []});
@@ -99,8 +99,12 @@
   let selection = new Set();
   let showingHistory = false;
   let working = false;
+  let stateDirty = false;
   let feedback = "";
   let generation = 0;
+  let renderFrame;
+  const pendingRemovals = new Set();
+  let renderedRows = new Map();
 
   function switchSite(key) {
     site = key;
@@ -118,7 +122,7 @@
   }
 
   function visibleRows() {
-    const rows = vclLaterSearch(showingHistory ? data.removed : data.items, search.value);
+    const rows = vclLaterSearch(showingHistory ? data.removed : data.items.filter(row => !pendingRemovals.has(row.id)), search.value);
     if (showingHistory) return rows;
     const pins = new Set(data.pins);
     if (sort.value === "reverse") rows.reverse();
@@ -138,7 +142,7 @@
     return url.href;
   }
 
-  function rowElement(row, tasks) {
+  function rowElement(row, task, problem, pinned) {
     const item = el("li");
     const thumb = el("div", "", "vcl-later-thumb");
     const player = link("", playback(row));
@@ -164,15 +168,10 @@
     }
     const description = el("div", "", "vcl-later-description");
     const title = link(row.title, playback(row));
-    const rowTasks = (row.parts ?? [row]).map(part => tasks.get(part.url)).filter(Boolean);
-    const badges = [...new Set(rowTasks.map(job => job.label).filter(Boolean))];
-    const task = badges.includes("正在准备") ? "正在准备" : badges.includes("已缓存字幕") ? "已缓存字幕" : badges[0];
     const progress = row.percent >= 100 ? "已看完" : row.progress > 0 ? `▶ ${vclLaterTime(row.progress)}` : "";
     description.append(title, el("small", [row.author, progress, row.unavailable ? "不可播放" : task].filter(Boolean).join(" · ")));
-    const problem = rowTasks.find(job => job.status === "error")?.message;
     if (problem) description.append(el("small", problem, "vcl-later-problem"));
     const side = el("div", "", "vcl-later-item-actions");
-    const pinned = data.pins.includes(row.id);
     const pin = button(showingHistory ? "恢复" : pinned ? "取消置顶" : "置顶");
     pin.disabled = working;
     if (!showingHistory) pin.setAttribute("aria-pressed", String(pinned));
@@ -207,6 +206,46 @@
     remove.textContent = selection.size ? `移除所选（${selection.size}）` : "移除所选";
   }
 
+  function renderRows(visible, tasks) {
+    const next = new Map();
+    const pins = new Set(data.pins);
+    for (const row of visible) {
+      const jobs = (row.parts ?? [row]).map(part => tasks.get(part.url)).filter(Boolean);
+      const badges = jobs.map(job => job.label).filter(Boolean);
+      const task = badges.includes("正在准备") ? "正在准备" : badges.includes("已缓存字幕") ? "已缓存字幕" : badges[0];
+      const problem = jobs.find(job => job.status === "error")?.message;
+      const pinned = pins.has(row.id);
+      const key = JSON.stringify([site, showingHistory, actions.open, pinned, row.title, row.picture, row.url,
+        row.duration || 0, row.progress || 0, row.percent || 0, row.author || "", Boolean(row.unavailable), task, problem]);
+      const old = renderedRows.get(row.id);
+      const element = old?.key === key ? old.element : rowElement(row, task, problem, pinned);
+      if (old && old.element !== element) old.element.replaceWith(element);
+      for (const control of element.querySelectorAll("button, input")) {
+        if (control.disabled !== working) control.disabled = working;
+        if (control.type === "checkbox") control.checked = selection.has(row.id);
+      }
+      next.set(row.id, {key, element});
+    }
+    for (const [id, {element}] of renderedRows) if (!next.has(id)) element.remove();
+    let at = list.firstElementChild;
+    for (const {element} of next.values()) {
+      if (element !== at) {
+        if (element.parentElement === list && list.moveBefore) list.moveBefore(element, at);
+        else list.insertBefore(element, at);
+      }
+      at = element.nextElementSibling;
+    }
+    renderedRows = next;
+  }
+
+  function scheduleRender() {
+    if (renderFrame) return;
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = undefined;
+      render();
+    });
+  }
+
   function render() {
     const platform = vclLaterSites[site];
     const visible = visibleRows();
@@ -215,11 +254,13 @@
     for (const tab of siteTabs) tab.setAttribute("aria-pressed", String(tab.dataset.site === site));
     panel.setAttribute("aria-label", `${platform.label} 稍后再看`);
     count.textContent = data.syncedAt || showingHistory || youtubeHeader && data.items.length ? `${visible.length} 项` : "";
-    notice.textContent = feedback || data.error || (working ? "正在处理…" : showingHistory && !visible.length ? "暂无移除记录。"
+    const pending = pendingRemovals.size ? "正在移除…" : working ? "正在处理…" : "";
+    const loading = youtubeHeader && !data.syncedAt && !data.items.length ? "正在读取稍后再看…" : "";
+    notice.textContent = feedback || pending || data.error || (showingHistory && !visible.length ? "暂无移除记录。"
       : data.syncedAt && !visible.length ? (data.items.length ? "没有匹配的视频。" : "稍后再看暂无视频。")
-        : data.more && !showingHistory ? "面板显示已读取的项目。更多视频可在原生列表查看。" : "");
+        : data.more && !showingHistory ? "面板显示已读取的项目。更多视频可在原生列表查看。" : loading);
     notice.hidden = !notice.textContent;
-    list.replaceChildren(...visible.map(row => rowElement(row, tasks)));
+    renderRows(visible, tasks);
     official.href = platform.url;
     play.href = !visible[0] ? platform.url : site === "bilibili"
       ? `${platform.url}?${new URLSearchParams(visible[0].id.startsWith("BV") ? {bvid: visible[0].id}
@@ -239,6 +280,7 @@
     if (!background) {
       working = true;
       feedback = "";
+      if (youtubeHeader && action === "remove") for (const id of payload.ids) pendingRemovals.add(id);
       render();
     }
     try {
@@ -256,7 +298,13 @@
     } finally {
       if (token === generation) {
         working = false;
-        render();
+        pendingRemovals.clear();
+        if (background) scheduleRender();
+        else render();
+        if (stateDirty) {
+          stateDirty = false;
+          void request("state", {}, true);
+        }
       }
     }
   }
@@ -313,12 +361,16 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && (changes[`vclLaterLibrary:${site}`] || changes.watchLaterQueue)
-      && (workspace || panel.matches(":popover-open"))) void request("state", {}, true);
+      && (workspace || panel.matches(":popover-open"))) {
+      if (working) stateDirty = true;
+      else void request("state", {}, true);
+    }
   });
   if (youtubeHeader) {
+    render();
     vclMountYouTubeLaterHeader(panel, async () => {
       await request("state", {}, true);
-      if (panel.matches(":popover-open")) await request("list");
+      if (panel.matches(":popover-open")) await request("list", {}, true);
     });
     panel.addEventListener("toggle", () => { if (!panel.matches(":popover-open")) sorting.open = false; });
   } else void request("list");

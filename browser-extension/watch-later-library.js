@@ -1,6 +1,7 @@
 function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, changeQueue}) {
   const refreshAlarm = "vcl-youtube-watch-later-sync";
   const pending = new Map();
+  let youtubeRefresh;
   const allowedPages = ["watch-later.html", "options.html"].map(file => chrome.runtime.getURL(file));
   const name = site => `vclLaterLibrary:${site}`;
   const read = async site => (await chrome.storage.local.get(name(site)))[name(site)] ?? {items: [], removed: []};
@@ -35,30 +36,48 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
       queue: queue.filter(task => vclVideoPage(task.url)?.site === site)};
   }
 
-  async function sync(site, force, current = undefined) {
+  async function sync(site, force, current, queueWrite) {
+    const startedAt = Date.now();
     const data = current ?? await read(site);
-    if (!force && Date.now() - (data.attemptedAt ?? 0) < 60_000) return data;
+    if (!force && startedAt - (data.attemptedAt ?? 0) < 60_000) return data;
+    let result;
+    let error;
     try {
-      const result = site === "bilibili" ? {items: groupBilibili((await syncBilibili()).items), more: false}
+      result = site === "bilibili" ? {items: groupBilibili((await syncBilibili()).items), more: false}
         : await vclFetchYouTubeLater(true);
-      const recentRemovals = new Set((data.removed ?? []).filter(item => Date.now() - item.removedAt < 12_000).map(item => item.id));
+    } catch (failure) {
+      error = failure.message || "暂时无法同步列表。";
+    }
+    const commit = async () => {
+      const latest = queueWrite ? await read(site) : data;
+      if (queueWrite && latest.syncedAt > startedAt) return latest;
+      const attemptedAt = Date.now();
+      if (error) {
+        const next = {...latest, error, attemptedAt};
+        const changes = {[name(site)]: next};
+        if (site === "youtube") changes.youtubeWatchLaterSync = {ok: false, message: error};
+        await chrome.storage.local.set(changes);
+        return next;
+      }
+      const recentRemovals = new Set((latest.removed ?? [])
+        .filter(item => item.removedAt >= startedAt || attemptedAt - item.removedAt < 12_000).map(item => item.id));
       const returnedIds = new Set(result.items.map(item => item.id));
-      const recentAdditions = site === "youtube" ? data.items.filter(item => !returnedIds.has(item.id)
-        && Date.now() - item.confirmedAddedAt < 60_000) : [];
-      const next = {...data, ...result, items: result.items.filter(item => !recentRemovals.has(item.id)),
-        error: "", attemptedAt: Date.now(), syncedAt: Date.now()};
+      const recentAdditions = site === "youtube" ? latest.items.filter(item => !returnedIds.has(item.id)
+        && (item.confirmedAddedAt >= startedAt || attemptedAt - item.confirmedAddedAt < 60_000)) : [];
+      const next = {...latest, ...result, items: result.items.filter(item => !recentRemovals.has(item.id)),
+        error: "", attemptedAt, syncedAt: attemptedAt};
       if (recentAdditions.length) next.items.unshift(...recentAdditions);
       if (site === "youtube") await reconcileYouTube(next);
       await chrome.storage.local.set({[name(site)]: next});
       return next;
-    } catch (error) {
-      const next = {...data, error: error.message || "暂时无法同步列表。", attemptedAt: Date.now()};
-      await chrome.storage.local.set({[name(site)]: next});
-      if (site === "youtube") {
-        await chrome.storage.local.set({youtubeWatchLaterSync: {ok: false, message: next.error}});
-      }
-      return next;
-    }
+    };
+    return queueWrite ? serial(site, commit) : commit();
+  }
+
+  function refreshYouTube(force) {
+    if (!force) return read("youtube").then(data => Date.now() - (data.attemptedAt ?? 0) < 60_000 ? data : refreshYouTube(true));
+    youtubeRefresh ??= sync("youtube", true, null, true).finally(() => { youtubeRefresh = undefined; });
+    return youtubeRefresh;
   }
 
   async function mutate(site, message, tabId) {
@@ -74,7 +93,7 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
       data = {...data, items: [confirmed, ...data.items.filter(row => row.id !== item.id)],
         removed: data.removed.filter(row => row.id !== item.id), error: ""};
       await chrome.storage.local.set({[name(site)]: data});
-      void serial(site, () => sync(site, true)).catch(() => {});
+      void refreshYouTube(true).catch(() => {});
       return {added: true};
     }
     if (message.action === "pin") {
@@ -104,7 +123,7 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
         return snapshot(site, data);
       }
       await chrome.storage.local.set({[vclLaterSites[site].autoKey]: message.enabled === true});
-      return snapshot(site, await sync(site, true, data));
+      return snapshot(site, await sync(site, true, data, false));
     }
     if (message.action === "watched") {
       if (!data.autoRemove) return null;
@@ -143,10 +162,10 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     }
     if (removedUrls.length) {
       void serial(site, async () => {
-        for (const url of removedUrls) await reconcileYouTube(data, url);
-        await sync(site, true, data);
-      }).catch(() => {});
-    } else if (updated) data = await sync(site, true, data);
+        const latest = await read(site);
+        for (const url of removedUrls) await reconcileYouTube(latest, url);
+      }).then(() => refreshYouTube(true)).catch(() => {});
+    } else if (updated) data = await sync(site, true, data, false);
     return {...await snapshot(site, data), updated, failures};
   }
 
@@ -159,8 +178,13 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     if (!["list", "state", "sync", "pin", "enqueue", "save", "settings", "restore", "import", "remove", "watched", "add-card"].includes(action)) return false;
     if (action === "add-card" && (!fromPage || site !== "youtube" || !Number.isInteger(sender.tab?.id))) return false;
     if (action === "watched" && (!fromPage || vclVideoPage(sender.url)?.url !== message.url)) return false;
-    const result = action === "state" ? snapshot(site) : action === "list" || action === "sync"
-      ? serial(site, async () => snapshot(site, await sync(site, action === "sync"))) : serial(site, () => mutate(site, message, fromPage ? sender.tab?.id : undefined));
+    let result;
+    if (action === "state") result = snapshot(site);
+    else if (action === "list" || action === "sync") {
+      const force = action === "sync";
+      result = site === "youtube" ? refreshYouTube(force).then(data => snapshot(site, data))
+        : serial(site, async () => snapshot(site, await sync(site, force, null, false)));
+    } else result = serial(site, () => mutate(site, message, fromPage ? sender.tab?.id : undefined));
     result.then(reply, error => reply({requestError: error.message}));
     return true;
   });
@@ -169,7 +193,7 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     const {youtubeWatchLaterAuto} = await chrome.storage.local.get("youtubeWatchLaterAuto");
     if (youtubeWatchLaterAuto !== true) return;
     if ((await chrome.tabs.query({url: "https://www.youtube.com/*"})).some(tab => !tab.incognito)) {
-      await serial("youtube", () => sync("youtube", false));
+      await refreshYouTube(false);
     }
   }
 
