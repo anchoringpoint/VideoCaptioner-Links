@@ -1,7 +1,7 @@
 (() => {
   if (globalThis.vclYouTubeLaterCards) return;
   globalThis.vclYouTubeLaterCards = true;
-  document.querySelectorAll(".vcl-later-card-button, .vcl-later-card-feedback").forEach(node => node.remove());
+  document.querySelectorAll(".vcl-later-card-button, .vcl-later-card-feedback, .vcl-later-current-button").forEach(node => node.remove());
   const thumbnails = "ytd-thumbnail a#thumbnail[href], yt-lockup-view-model a[class*='__content-image'][href], yt-lockup-view-model a[href]:has(yt-thumbnail-view-model)";
   const cardSelector = "ytd-video-renderer, ytd-rich-grid-media, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model";
   const previewSelector = "ytd-video-preview, ytd-inline-player-renderer, #inline-preview-player, .ytp-inline-preview-controls";
@@ -60,9 +60,15 @@
   function updateVideo(id) {
     for (const record of records.values()) if (videoAt(record.anchor)?.key === id) update(record);
     if (hovered?.video.key === id) updateButton(overlay, hovered.video);
+    const video = vclVideoPage(location.href);
+    if (video?.key === id) updateButton(current, video);
   }
 
-  async function add(event, video, card) {
+  function cardTitle(card) {
+    return card?.querySelector("#video-title, h3 a, [class*='__title']")?.textContent;
+  }
+
+  async function add(event, video, title) {
     if (!event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
@@ -70,7 +76,6 @@
     operations.add(video.key);
     updateVideo(video.key);
     try {
-      const title = card?.querySelector("#video-title, h3 a, [class*='__title']")?.textContent;
       const result = await chrome.runtime.sendMessage({type: "vcl-later", site: "youtube", action: "add-card", url: video.url, title});
       if (!result?.added) throw new Error(result?.requestError || "未收到 YouTube 的确认，请重试。");
       saved.add(video.key);
@@ -111,10 +116,30 @@
     return {button, label};
   }
 
-  const overlay = makeButton(event => void add(event, hovered?.video, hovered?.record.card));
+  const overlay = makeButton(event => void add(event, hovered?.video, cardTitle(hovered?.record.card)));
   overlay.button.classList.add("vcl-later-card-overlay");
   overlay.button.hidden = true;
   document.body.append(overlay.button);
+
+  const currentButton = document.createElement("button");
+  currentButton.type = "button";
+  currentButton.className = "vcl-secondary vcl-later-current-button";
+  const current = {button: currentButton, label: currentButton};
+  currentButton.addEventListener("click", event => {
+    const video = vclVideoPage(location.href);
+    const watch = currentButton.closest("ytd-watch-flexy");
+    const title = watch?.querySelector("ytd-watch-metadata h1")?.textContent;
+    void add(event, video, title);
+  }, {capture: true});
+
+  function mountCurrentButton() {
+    const video = vclVideoPage(location.href);
+    if (!video) return currentButton.remove();
+    const more = document.querySelector("#vcl-copy-control.vcl-youtube-inline .vcl-toolbar > .vcl-more");
+    if (!more) return currentButton.remove();
+    if (currentButton.nextElementSibling !== more) more.before(currentButton);
+    updateButton(current, video);
+  }
 
   function setHovered(next) {
     if (hovered?.record !== next?.record) {
@@ -161,7 +186,7 @@
     const host = anchor.parentElement;
     const card = anchor.closest(cardSelector);
     if (!host || !card || records.has(anchor) || !videoAt(anchor)) return;
-    const {button, label} = makeButton(event => void add(event, videoAt(anchor), card));
+    const {button, label} = makeButton(event => void add(event, videoAt(anchor), cardTitle(card)));
     host.classList.add("vcl-later-card-host");
     if (getComputedStyle(host).position === "static") host.classList.add("vcl-later-thumbnail");
     anchor.after(button);
@@ -201,11 +226,13 @@
       if (anchor.isConnected) attach(anchor);
     }
     if (hovered) scheduleOverlay();
+    if (!currentButton.isConnected) mountCurrentButton();
   });
   function updateSaved(state) {
     saved = new Set(state?.items?.map(row => row.id));
     for (const record of records.values()) update(record);
     if (hovered) updateButton(overlay, hovered.video);
+    mountCurrentButton();
   }
   document.addEventListener("pointermove", event => {
     if (event.pointerType !== "mouse" || !chrome.runtime?.id) return;
@@ -215,6 +242,8 @@
   const dismiss = () => { pointer = undefined; setHovered(null); };
   document.documentElement.addEventListener("mouseleave", dismiss);
   document.addEventListener("yt-navigate-start", dismiss);
+  document.addEventListener("yt-navigate-finish", mountCurrentButton);
+  window.addEventListener("popstate", mountCurrentButton);
   document.addEventListener("scroll", scheduleOverlay, {capture: true, passive: true});
   window.addEventListener("resize", scheduleOverlay);
   chrome.storage.local.get(cacheKey).then(result => updateSaved(result[cacheKey])).catch(() => {});
@@ -222,5 +251,6 @@
     if (area === "local" && changes[cacheKey]) updateSaved(changes[cacheKey].newValue);
   });
   scan(document);
+  mountCurrentButton();
   observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["href"]});
 })();

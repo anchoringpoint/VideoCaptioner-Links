@@ -53,6 +53,9 @@
 }
 .vcl-later-card-feedback[hidden] { display: none; }
 
+#vcl-copy-control .vcl-later-current-button[aria-busy="true"] { cursor: progress; }
+#vcl-copy-control .vcl-later-current-button[data-saved="true"] { background: var(--vcl-hover); cursor: default; }
+
 @media (hover: none) {
   .vcl-later-card-button { opacity: 1; pointer-events: auto; }
   .vcl-later-card-button > span { display: none; }
