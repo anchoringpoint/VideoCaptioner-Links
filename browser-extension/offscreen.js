@@ -1,6 +1,8 @@
 import {hasSpeechInput, mergeSegments, planSegments, SAMPLE_RATE} from "./audio-segments.js";
 import {ensureModel, modelStatus, MODEL_VERSION} from "./model-manager.js";
 import {idleRelease} from "./idle-release.js";
+import {youtubeSegmentAudio} from "./youtube-segments.js";
+import {youtubeSabrAudio} from "./youtube-sabr.js";
 
 const INFERENCE_STEP_TIMEOUT_MS = 120_000;
 const MAX_AUDIO_DOWNLOAD_BYTES = 192 * 1024 * 1024;
@@ -139,7 +141,8 @@ async function downloadTrack(job, url, type, rangeRequest) {
       }
       if (!response.ok || !response.body) {
         const cause = job.media.youtube && response.status === 403 ? "youtube-media-forbidden" : undefined;
-        throw new Error(`音轨下载失败（HTTP ${response.status}）。`, {cause});
+        const position = job.media.youtube && received > 0 ? "中途" : "";
+        throw new Error(`音轨${position}下载失败（HTTP ${response.status}）。`, {cause});
       }
       resetTimeout(45_000);
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
@@ -237,47 +240,117 @@ async function downloadYouTubeTrack(job, {url, type, length}) {
   }
 }
 
+async function* youtubeAudioBlobs(job, track) {
+  const {signal} = job.controller;
+  const {kind} = track;
+  await report(job, {phase: "downloading", step: kind, received: 0});
+  if (!kind) {
+    yield await downloadYouTubeTrack(job, track);
+    return;
+  }
+  let lastUpdate = 0;
+  const options = {signal, maxBytes: MAX_AUDIO_DOWNLOAD_BYTES, videoId: vclVideoPage(job.url)?.key,
+    onProgress(received) {
+      if (performance.now() - lastUpdate < 250) return;
+      lastUpdate = performance.now();
+      void report(job, {phase: "downloading", step: kind, received});
+    }};
+  yield* kind === "sabr" ? youtubeSabrAudio(track, options) : youtubeSegmentAudio(track, options);
+}
+
+async function decodeCompleteYouTubeAudio(job, track, duration) {
+  let failure;
+  for await (const blob of youtubeAudioBlobs(job, track)) {
+    job.controller.signal.throwIfAborted();
+    await report(job, {phase: "processing", step: "decoding"});
+    try {
+      const samples = await decodeTrack(blob);
+      if (duration && samples.length / SAMPLE_RATE < duration - Math.min(5, Math.max(2, duration * 0.01))) {
+        throw new Error("音轨未覆盖视频全长。");
+      }
+      return samples;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure ?? new Error("媒体清单没有提供可解码的音频。");
+}
+
 async function decodeYouTube(job) {
   const signal = job.controller.signal;
-  const tried = new Set();
+  const triedUrls = new Set();
+  const triedSources = new Set();
+  const failedMethods = new Set();
+  const deferred = [];
   let lastError;
   let forbidden = false;
+  let connectionFailed = false;
   let checkedTabId;
-  let tracks = job.media.tracks;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    for (const track of tracks) {
-      if (tried.has(track.url)) continue;
-      tried.add(track.url);
-      try {
-        void report(job, {phase: "downloading", received: 0});
-        const blob = await downloadYouTubeTrack(job, track);
-        signal.throwIfAborted();
-        await report(job, {phase: "processing", step: "decoding"});
-        return {samples: await decodeTrack(blob)};
-      } catch (error) {
-        signal.throwIfAborted();
-        lastError = error;
-        forbidden ||= error.cause === "youtube-media-forbidden";
+  const tryTrack = async (track, duration) => {
+    try {
+      return await decodeCompleteYouTubeAudio(job, track, duration);
+    } catch (error) {
+      signal.throwIfAborted();
+      lastError = error;
+      forbidden ||= error.cause === "youtube-media-forbidden";
+      connectionFailed ||= ["TypeError", "TimeoutError"].includes(error.name) || /超时|HTTP 5\d\d/.test(error.message);
+      failedMethods.add(track.kind?.toUpperCase() ?? "直链");
+      return null;
+    }
+  };
+  const refresh = async sources => chrome.runtime.sendMessage({
+    type: "vcl-offscreen-refresh-youtube", url: job.url, clientId: job.media.clientId,
+    language: job.language, audioOnly: job.media.audioOnly, triedUrls: [...triedUrls], triedSources: sources,
+  }).catch(() => null);
+  let media = job.media;
+  const alternatives = [...(media.alternatives ?? [])];
+  let renewed = false;
+  while (media) {
+    triedSources.add(media.sourceId);
+    const duration = media.duration ?? job.media.duration;
+    for (const track of media.tracks) {
+      signal.throwIfAborted();
+      if (triedUrls.has(track.url)) continue;
+      triedUrls.add(track.url);
+      if (track.kind === "sabr") {
+        deferred.push({track, duration});
+        continue;
       }
+      const samples = await tryTrack(track, duration);
+      if (samples) return {samples};
     }
-    if (attempt === 0 && tracks.length) {
-      const refreshed = await chrome.runtime.sendMessage({
-        type: "vcl-offscreen-refresh-youtube", url: job.url, clientId: job.media.clientId,
-        language: job.language, audioOnly: job.media.audioOnly, triedUrls: [...tried],
-      }).catch(() => null);
-      checkedTabId = refreshed?.checkedTabId;
-      if (refreshed?.media?.transcript) return {caption: refreshed.media};
-      tracks = refreshed?.media?.tracks ?? [];
+    if (alternatives.length) {
+      media = alternatives.shift();
+      continue;
     }
+    let refreshed = await refresh([...triedSources]);
+    checkedTabId = refreshed?.checkedTabId ?? checkedTabId;
+    if (!refreshed?.media && !renewed && !deferred.length) {
+      renewed = true;
+      refreshed = await refresh([]);
+      checkedTabId = refreshed?.checkedTabId ?? checkedTabId;
+    }
+    if (refreshed?.media?.transcript) return {caption: refreshed.media};
+    media = refreshed?.media;
+    if (media?.alternatives) alternatives.push(...media.alternatives);
+  }
+  for (const {track, duration} of deferred) {
+    signal.throwIfAborted();
+    const samples = await tryTrack(track, duration);
+    if (samples) return {samples};
   }
   signal.throwIfAborted();
+  const methods = `已尝试${[...failedMethods].join("、")}。`;
   if (forbidden) {
-    const message = "YouTube 拒绝下载音轨（HTTP 403）。" + (checkedTabId === undefined
-      ? "打开对应播放页后，扩展会自动重试。" : "当前播放页的字幕和音轨暂不可读取，可重新打开视频或导入文件。");
+    const message = "YouTube 拒绝下载音轨（HTTP 403）。" + methods + (checkedTabId === undefined
+      ? "打开对应播放页后，扩展会自动重试。" : "可以使用「从头采集字幕」。");
     return {failure: {phase: "error", code: "youtube-media-forbidden", checkedTabId, message}};
   }
-  throw new Error(lastError?.name === "Error" ? `YouTube ${lastError.message} 可在视频页重试，或导入音视频转录。`
-    : "无法直接读取 YouTube 音轨。可在播放页重试，或导入音视频转录。");
+  if (lastError?.message === AUDIO_TOO_LARGE) throw lastError;
+  if (connectionFailed) throw new Error(`YouTube 音轨下载连接中断或超时。${methods}请稍后重试。`);
+  return {failure: {phase: "error", code: "youtube-audio-unavailable", checkedTabId,
+    message: `未取得完整的 YouTube 音轨。${methods}${checkedTabId === undefined
+      ? "打开对应播放页后，扩展会自动重试。" : "可以使用「从头采集字幕」。"}`}};
 }
 
 function infer(worker, samples, job, onStep) {

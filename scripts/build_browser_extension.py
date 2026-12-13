@@ -3,6 +3,8 @@
 import hashlib
 import json
 import shutil
+import subprocess
+import tarfile
 import tempfile
 from io import BytesIO
 from pathlib import Path
@@ -30,6 +32,15 @@ ORT_LICENSE_ARCHIVE = (
     "onnxruntime-1.17.1-cp38-cp38-win32.whl"
 )
 ORT_LICENSE_SHA256 = "835d38fa1064841679433b1aa8138b5e1218ddf0cfa7a3ae0d056d8fd9cec713"
+PROTOBUF_LICENSE_SHA256 = "c04b4216f1cd4c5a4f7fb2f2a1b0ae70d847e9e0cac7c9dee9bf8cc03177c449"
+MEDIA_PACKAGES = {
+    "m3u8-parser": ("7.2.1", "2266b1859cb4490567f4ce5d99dd442bc0e783d7a9c2f173f56bd1e50b0385c9",
+                    "m3u8-parser.min.js"),
+    "mpd-parser": ("1.4.1", "a38ed90f5f2db20f1812149e5bffbfcc9257890260f927cef309b1ec9906a967",
+                   "mpd-parser.min.js"),
+    "mux.js": ("6.3.0", "361f23f7793a546dd63a1047e72a462c39cf1a3b3ec3a1d8b2bd652527d59622",
+               "mux-mp4.min.js"),
+}
 
 
 def pinned_download(name, url, digest):
@@ -62,6 +73,34 @@ def add_onnxruntime_notices(vendor):
             (vendor / f"ONNX-Runtime-{name}").write_bytes(package.read(f"onnxruntime/{name}"))
 
 
+def add_media_parsers(vendor):
+    for name, (version, digest, script) in MEDIA_PACKAGES.items():
+        archive = f"{name}-{version}.tgz"
+        data = pinned_download(archive, f"https://registry.npmjs.org/{name}/-/{archive}", digest)
+        with tarfile.open(fileobj=BytesIO(data), mode="r:gz") as package:
+            (vendor / script).write_bytes(package.extractfile(f"package/dist/{script}").read())
+            (vendor / f"{name}-LICENSE").write_bytes(package.extractfile("package/LICENSE").read())
+    source = ROOT / "scripts" / "browser-media"
+    lock = (source / "package-lock.json").read_bytes()
+    tools = CACHE / "browser-media" / hashlib.sha256(lock).hexdigest()[:16]
+    tools.mkdir(parents=True, exist_ok=True)
+    for name in ("package.json", "package-lock.json", "sabr.mjs"):
+        shutil.copy2(source / name, tools / name)
+    if not (tools / "node_modules" / ".package-lock.json").is_file():
+        npm = shutil.which("npm.cmd") or shutil.which("npm")
+        if not npm:
+            raise RuntimeError("Building the browser extension requires Node.js and npm.")
+        subprocess.run([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=tools, check=True)
+    subprocess.run(["node", str(tools / "sabr.mjs"), str(vendor / "youtube-sabr.js")], check=True)
+    shutil.copy2(tools / "node_modules" / "googlevideo" / "LICENSE", vendor / "googlevideo-LICENSE")
+    protobuf_license = pinned_download(
+        "bufbuild-protobuf-2.17.0-LICENSE",
+        "https://raw.githubusercontent.com/bufbuild/protobuf-es/v2.17.0/LICENSE",
+        PROTOBUF_LICENSE_SHA256,
+    )
+    (vendor / "bufbuild-protobuf-LICENSE").write_bytes(protobuf_license)
+
+
 def main():
     # The official demo prepends its own model bundle loader. The pinned loader
     # below starts at the Emscripten runtime and receives files through MEMFS.
@@ -85,6 +124,7 @@ def main():
         (vendor / ASR).write_bytes(runtime_file(ASR) + b"\nexport { OfflineRecognizer };\n")
         (vendor / "Sherpa-ONNX-LICENSE").write_bytes(runtime_file("LICENSE"))
         add_onnxruntime_notices(vendor)
+        add_media_parsers(vendor)
         version = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["version"]
         filename = f"VideoCaptioner-Links-Chrome-{version}.zip"
         candidate = output / filename

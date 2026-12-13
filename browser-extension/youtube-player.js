@@ -9,6 +9,12 @@ const VCL_YOUTUBE_CLIENTS = [
       osName: "iPhone", osVersion: "18.3.2.22D82"},
   },
   {
+    id: "92",
+    agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    client: {clientName: "IOS_PRODUCER", clientVersion: "0.147.945", deviceMake: "Apple", deviceModel: "iPhone16,2",
+      osName: "iPhone", osVersion: "18.3.2.22D82"},
+  },
+  {
     id: "101",
     agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
     client: {clientName: "VISIONOS", clientVersion: "1.02", deviceMake: "Apple", deviceModel: "RealityDevice17,1",

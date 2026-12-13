@@ -104,10 +104,22 @@
     ];
     const player = responses.find(response => response?.videoDetails?.videoId === videoId
       && response.playabilityStatus?.status === "OK" && !response.videoDetails.isLive);
-    return player && {videoDetails: player.videoDetails, streamingData: player.streamingData, captions: player.captions};
+    if (!player) return null;
+    return {videoDetails: player.videoDetails, streamingData: player.streamingData, captions: player.captions,
+      playerConfig: player.playerConfig, clientInfo: window.ytcfg?.get?.("INNERTUBE_CONTEXT")?.client};
   }
 
-  function audioFromYouTubePlayer(player) {
+  function youtubeMediaAddress(value, playbackOnly = false) {
+    if (typeof value !== "string") return null;
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" && !url.username && !url.password && url.hostname.endsWith(".googlevideo.com")
+        && (!playbackOnly || url.pathname === "/videoplayback")) return url.href;
+    } catch {}
+    return null;
+  }
+
+  function audioFromYouTubePlayer(player, clientInfo) {
     const streaming = player?.streamingData;
     const audio = (streaming?.adaptiveFormats ?? [])
       .filter(format => /^audio\/(mp4|webm)\b/.test(format.mimeType ?? "") && format.url && !format.drmFamilies?.length)
@@ -118,19 +130,26 @@
       .sort((a, b) => a.bitrate - b.bitrate);
     const tracks = new Map();
     for (const format of [...audio, ...combined.slice(0, 1)]) {
-      try {
-        const url = new URL(format.url);
-        if (url.protocol === "https:" && !url.username && !url.password
-          && url.hostname.endsWith(".googlevideo.com") && url.pathname === "/videoplayback") {
-          tracks.set(url.href, {url: url.href, type: format.mimeType.split(";")[0], length: Number(format.contentLength) || undefined});
-        }
-      } catch {
-        // Ignore an invalid URL returned by the player.
-      }
+      const url = youtubeMediaAddress(format.url, true);
+      if (url) tracks.set(url, {url, type: format.mimeType.split(";")[0], length: Number(format.contentLength) || undefined});
     }
-    if (!tracks.size) return null;
-    const {title, author, shortDescription: description} = player.videoDetails;
-    return {youtube: true, tracks: [...tracks.values()].slice(0, 4), title, author, description};
+    const candidates = [...tracks.values()].slice(0, 4);
+    for (const [kind, value] of [["hls", streaming?.hlsManifestUrl], ["dash", streaming?.dashManifestUrl]]) {
+      const url = youtubeMediaAddress(value);
+      if (url) candidates.push({kind, url});
+    }
+    const config = player.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig?.videoPlaybackUstreamerConfig;
+    const sabr = youtubeMediaAddress(streaming?.serverAbrStreamingUrl, true);
+    if (sabr && config && clientInfo?.clientVersion) {
+      const formats = (streaming.adaptiveFormats ?? [])
+        .filter(format => /^audio\/mp4\b/.test(format.mimeType ?? "") && format.lastModified && !format.drmFamilies?.length)
+        .map(({itag, mimeType, bitrate, lastModified, approxDurationMs, audioChannels, audioTrack}) => (
+          {itag, mimeType, bitrate, lastModified, approxDurationMs, audioChannels, audioTrack}));
+      if (formats.length) candidates.push({kind: "sabr", url: sabr, config, formats, clientInfo});
+    }
+    if (!candidates.length) return null;
+    const {title, author, lengthSeconds, shortDescription: description} = player.videoDetails;
+    return {youtube: true, tracks: candidates, duration: Number(lengthSeconds) || undefined, title, author, description};
   }
 
   async function readYouTubePageMedia(tabId, video, language, audioOnly) {
@@ -139,7 +158,9 @@
     });
     const current = await chrome.tabs.get(tabId).catch(() => null);
     if (!result || vclVideoPage(current?.url)?.url !== video.url) return null;
-    return (!audioOnly && await vclReadYouTubeCaption(result, language)) || audioFromYouTubePlayer(result);
+    const {clientVersion, osName, osVersion} = result.clientInfo ?? {};
+    return (!audioOnly && await vclReadYouTubeCaption(result, language))
+      || audioFromYouTubePlayer(result, {clientName: 1, clientVersion, osName, osVersion});
   }
 
   async function findYouTubePlaybackTab(video, tabId) {
@@ -157,32 +178,46 @@
     return readYouTubePageMedia(playing.id, video, language, audioOnly).catch(() => null);
   }
 
-  async function prepareYouTubeMedia(video, language, {tabId, audioOnly = false, previousClient, triedUrls = []} = {}) {
+  async function prepareYouTubeMedia(video, language,
+    {tabId, audioOnly = false, previousClient, triedUrls = [], triedSources = []} = {}) {
     const attempted = new Set(triedUrls);
+    const available = [];
     const untried = media => {
       if (!media?.youtube) return media;
       const tracks = media.tracks.filter(track => !attempted.has(track.url));
       return tracks.length ? {...media, tracks} : null;
     };
     const playing = await findYouTubePlaybackTab(video, tabId);
-    if (playing) {
+    if (playing && !triedSources.includes("page")) {
       const media = untried(await mediaFromYouTubeTab(playing, video, language, audioOnly));
-      if (media) return media;
+      if (media?.transcript) return media;
+      if (media) available.push({...media, sourceId: "page"});
     }
     let needsPage = false;
     let lastFailure;
+    const deadline = Date.now() + 8000;
     const clients = [...VCL_YOUTUBE_CLIENTS].sort((a, b) => Number(a.id === previousClient) - Number(b.id === previousClient));
     for (const client of clients) {
+      if (available.length && (audioOnly || Date.now() >= deadline)) break;
+      if (triedSources.includes(client.id)) continue;
       try {
         const player = await vclYouTubePlayerRequest(video.key, client);
         const status = player?.playabilityStatus?.status;
         if (["LOGIN_REQUIRED", "UNPLAYABLE"].includes(status)) needsPage = true;
         if (status !== "OK" || player.videoDetails?.videoId !== video.key || player.videoDetails.isLive) continue;
-        const media = (!audioOnly && await vclReadYouTubeCaption(player, language)) || untried(audioFromYouTubePlayer(player));
-        if (media) return media.youtube ? {...media, clientId: client.id} : media;
+        const {clientVersion, deviceMake, deviceModel, osName, osVersion} = client.client;
+        const clientInfo = {clientName: Number(client.id), clientVersion, deviceMake, deviceModel, osName, osVersion};
+        const media = (!audioOnly && await vclReadYouTubeCaption(player, language))
+          || untried(audioFromYouTubePlayer(player, clientInfo));
+        if (media?.transcript) return media;
+        if (media) available.push({...media, clientId: client.id, sourceId: client.id});
       } catch (error) {
         lastFailure = error;
       }
+    }
+    if (available.length) {
+      const [first, ...alternatives] = available;
+      return {...first, alternatives};
     }
     if (!needsPage && lastFailure) {
       throw new Error("读取 YouTube 播放信息超时或连接中断。请稍后重试。");
@@ -398,7 +433,7 @@
       }
       if (task) {
         await releaseCapturedMedia(task);
-        if (state.code === "youtube-media-forbidden") {
+        if (["youtube-media-forbidden", "youtube-audio-unavailable"].includes(state.code)) {
           const playing = await findYouTubePlaybackTab(vclVideoPage(job.url));
           if (playing && playing.id !== state.checkedTabId) updateTask(task, "queued");
           else {
@@ -1354,6 +1389,7 @@
           audioOnly: message.audioOnly === true,
           previousClient: message.clientId,
           triedUrls: message.triedUrls,
+          triedSources: message.triedSources,
         }).catch(() => null);
         return {media, checkedTabId};
       }).then(reply, () => reply(null));

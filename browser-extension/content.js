@@ -792,6 +792,9 @@
     }[jobPhase] ?? "";
     const step = {
       "video-info": "正在获取当前视频信息…",
+      hls: "正在下载 HLS 音频分片…",
+      dash: "正在下载 DASH 音频分片…",
+      sabr: "正在读取 YouTube 分段音轨…",
       decoding: "正在解码已下载的音轨…", loading: "正在加载本地语音模型…", recognizing: "正在识别语音…",
       resuming: "正在从已保存的片段继续…", cooling: "低占用等待…",
     }[message.step];
