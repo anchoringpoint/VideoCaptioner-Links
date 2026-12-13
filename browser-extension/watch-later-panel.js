@@ -104,6 +104,8 @@
   let generation = 0;
   let renderFrame;
   const pendingRemovals = new Set();
+  let removalFailed = false;
+  let removedCount = 0;
   let renderedRows = new Map();
 
   function switchSite(key) {
@@ -162,7 +164,9 @@
       deleteButton.addEventListener("click", event => {
         event.preventDefault();
         event.stopPropagation();
-        if (event.isTrusted && !working) void request("remove", {ids: [row.id]});
+        if (!event.isTrusted || working) return;
+        if (youtubeHeader) void removeVideos([row.id]);
+        else void request("remove", {ids: [row.id]});
       });
       thumb.append(deleteButton);
     }
@@ -221,7 +225,8 @@
       const element = old?.key === key ? old.element : rowElement(row, task, problem, pinned);
       if (old && old.element !== element) old.element.replaceWith(element);
       for (const control of element.querySelectorAll("button, input")) {
-        if (control.disabled !== working) control.disabled = working;
+        const locked = working || pendingRemovals.size > 0 && !control.classList.contains("vcl-later-delete");
+        if (control.disabled !== locked) control.disabled = locked;
         if (control.type === "checkbox") control.checked = selection.has(row.id);
       }
       next.set(row.id, {key, element});
@@ -254,9 +259,9 @@
     for (const tab of siteTabs) tab.setAttribute("aria-pressed", String(tab.dataset.site === site));
     panel.setAttribute("aria-label", `${platform.label} 稍后再看`);
     count.textContent = data.syncedAt || showingHistory || youtubeHeader && data.items.length ? `${visible.length} 项` : "";
-    const pending = pendingRemovals.size ? "正在移除…" : working ? "正在处理…" : "";
+    const pending = pendingRemovals.size ? `正在移除 ${pendingRemovals.size} 项…` : working ? "正在处理…" : "";
     const loading = youtubeHeader && !data.syncedAt && !data.items.length ? "正在读取稍后再看…" : "";
-    notice.textContent = feedback || pending || data.error || (showingHistory && !visible.length ? "暂无移除记录。"
+    notice.textContent = pending || feedback || data.error || (showingHistory && !visible.length ? "暂无移除记录。"
       : data.syncedAt && !visible.length ? (data.items.length ? "没有匹配的视频。" : "稍后再看暂无视频。")
         : data.more && !showingHistory ? "面板显示已读取的项目。更多视频可在原生列表查看。" : loading);
     notice.hidden = !notice.textContent;
@@ -270,17 +275,16 @@
     manageRemove.setAttribute("aria-expanded", String(actions.open));
     automatic.checked = Boolean(data.automatic);
     autoRemove.checked = Boolean(data.autoRemove);
-    for (const control of [sync, automatic, autoRemove, importList, exportList]) control.disabled = working;
+    for (const control of [sync, automatic, autoRemove, importList, exportList]) control.disabled = working || pendingRemovals.size > 0;
     selectionState();
   }
 
   async function request(action, payload = {}, background = false) {
-    if (working) return;
+    if (working || !background && pendingRemovals.size) return;
     const token = ++generation;
     if (!background) {
       working = true;
       feedback = "";
-      if (youtubeHeader && action === "remove") for (const id of payload.ids) pendingRemovals.add(id);
       render();
     }
     try {
@@ -298,7 +302,6 @@
     } finally {
       if (token === generation) {
         working = false;
-        pendingRemovals.clear();
         if (background) scheduleRender();
         else render();
         if (stateDirty) {
@@ -306,6 +309,42 @@
           void request("state", {}, true);
         }
       }
+    }
+  }
+
+  async function removeVideos(ids) {
+    const requested = new Set(ids.filter(id => !pendingRemovals.has(id)));
+    if (!requested.size) return;
+    if (!pendingRemovals.size) {
+      removalFailed = false;
+      removedCount = 0;
+      feedback = "";
+    }
+    for (const id of requested) pendingRemovals.add(id);
+    generation += 1;
+    render();
+    try {
+      const next = await chrome.runtime.sendMessage({type: "vcl-later", site, action: "remove", ids: [...requested]});
+      if (!next || next.requestError) throw new Error(next?.requestError || "无法连接扩展，请刷新后重试。");
+      const stillListed = new Set(next.items.map(row => row.id));
+      const confirmed = next.removed.filter(row => requested.has(row.id) && !stillListed.has(row.id));
+      const removed = new Set(confirmed.map(row => row.id));
+      if (removed.size) {
+        data.items = data.items.filter(row => !removed.has(row.id));
+        data.removed = [...confirmed, ...data.removed.filter(row => !removed.has(row.id))].sort((a, b) => b.removedAt - a.removedAt);
+        for (const id of removed) selection.delete(id);
+        removedCount += removed.size;
+      }
+      if (next.failures?.length) throw new Error(next.failures[0]);
+      if (!removalFailed && removedCount) feedback = `已从稍后再看移除 ${removedCount} 项。`;
+    } catch (error) {
+      removalFailed = true;
+      feedback = error.message;
+    } finally {
+      for (const id of requested) pendingRemovals.delete(id);
+      generation += 1;
+      render();
+      if (!pendingRemovals.size) void request("state", {}, true);
     }
   }
 
@@ -321,7 +360,8 @@
   clearSelection.addEventListener("click", () => selectRows(() => false));
   remove.addEventListener("click", event => {
     if (event.isTrusted && !working && selection.size && confirm(`从${vclLaterSites[site].label}稍后再看移除所选的 ${selection.size} 个视频？`)) {
-      void request("remove", {ids: [...selection]});
+      if (youtubeHeader) void removeVideos([...selection]);
+      else void request("remove", {ids: [...selection]});
     }
   });
   queue.addEventListener("click", event => { if (event.isTrusted) void request("enqueue", {ids: [...selection]}); });
