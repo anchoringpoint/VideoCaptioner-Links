@@ -1,4 +1,4 @@
-async function vclReadYouTubeBackground(videoId, language) {
+async function vclReadYouTubeBackground(videoId, language, audioOnly) {
   const origin = "https://www.youtube.com";
   if (location.origin !== origin || !/^[\w-]{11}$/.test(videoId)) return null;
   const signal = AbortSignal.timeout(12_000);
@@ -31,7 +31,7 @@ async function vclReadYouTubeBackground(videoId, language) {
   const track = tracks.find(item => preferred && item.languageCode?.split("-")[0] === preferred.split("-")[0] && item.kind !== "asr")
     ?? tracks.find(item => preferred && item.languageCode?.split("-")[0] === preferred.split("-")[0])
     ?? tracks.find(item => item.kind !== "asr") ?? tracks[0];
-  if (track?.baseUrl) {
+  if (!audioOnly && track?.baseUrl) {
     const url = new URL(track.baseUrl, origin);
     if (url.origin === origin && url.pathname === "/api/timedtext") {
       url.searchParams.set("fmt", "json3");

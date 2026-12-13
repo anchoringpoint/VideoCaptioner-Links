@@ -108,7 +108,7 @@ function waitForIdleWindow(job, milliseconds) {
   });
 }
 
-async function downloadTrack(job, url) {
+async function downloadTrack(job, url, type) {
   const {signal} = job.controller;
   const connection = new AbortController();
   const abort = () => connection.abort(signal.reason);
@@ -126,10 +126,16 @@ async function downloadTrack(job, url) {
   try {
     do {
       resetTimeout(12_000);
+      const end = job.media.youtube ? Math.min(received + 8 * 1024 * 1024, total ?? Infinity) - 1 : "";
       const response = await fetch(url, {
-        credentials: "omit", redirect: "error", cache: "no-store",
-        headers: {Range: `bytes=${received}-`}, signal: connection.signal,
+        credentials: "omit", redirect: job.media.youtube ? "follow" : "error", cache: "no-store",
+        headers: {Range: `bytes=${received}-${end}`}, signal: connection.signal,
       });
+      if (job.media.youtube) {
+        const address = new URL(response.url);
+        if (address.protocol !== "https:" || !address.hostname.endsWith(".googlevideo.com")
+          || address.pathname !== "/videoplayback") throw new Error("音轨返回了非 YouTube 下载地址。");
+      }
       if (!response.ok || !response.body) throw new Error(`音轨下载失败（HTTP ${response.status}）。`);
       resetTimeout(45_000);
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
@@ -165,7 +171,7 @@ async function downloadTrack(job, url) {
       }
     } while (total && received < total);
     await report(job, {phase: "downloading", received, total: total ?? received});
-    return new Blob(parts, {type: job.media.type});
+    return new Blob(parts, {type});
   } finally {
     connection.abort();
     clearTimeout(timer);
@@ -178,7 +184,7 @@ async function download(job) {
   for (const url of job.media.urls) {
     try {
       void report(job, {phase: "downloading", received: 0});
-      return await downloadTrack(job, url);
+      return await downloadTrack(job, url, job.media.type);
     } catch (error) {
       job.controller.signal.throwIfAborted();
       lastError = error.name === "TypeError"
@@ -200,6 +206,45 @@ async function decodeTrack(blob) {
     for (let index = 0; index < samples.length; index += 1) samples[index] /= audio.numberOfChannels;
   }
   return samples;
+}
+
+async function decodeYouTube(job) {
+  const signal = job.controller.signal;
+  const tried = new Set();
+  let lastError;
+  let tracks = job.media.tracks;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (const {url, type} of tracks) {
+      if (tried.has(url)) continue;
+      tried.add(url);
+      try {
+        void report(job, {phase: "downloading", received: 0});
+        const blob = await downloadTrack(job, url, type);
+        signal.throwIfAborted();
+        await report(job, {phase: "processing", step: "decoding"});
+        return await decodeTrack(blob);
+      } catch (error) {
+        signal.throwIfAborted();
+        lastError = error;
+      }
+    }
+    if (attempt === 0 && tracks.length) {
+      tracks = await chrome.runtime.sendMessage({type: "vcl-offscreen-refresh-youtube", url: job.url}).catch(() => []);
+    }
+  }
+  signal.throwIfAborted();
+  const video = vclVideoPage(job.url);
+  if (job.media.native) {
+    void report(job, {phase: "downloading", step: "youtube-native", received: 0});
+    const audio = await nativeYouTubeAudio(video.key, signal);
+    if (audio) {
+      await report(job, {phase: "processing", step: "decoding"});
+      return decodeTrack(audio);
+    }
+    throw new Error("本机 yt-dlp 连接不可用。请在扩展设置重新测试连接。");
+  }
+  throw new Error(lastError?.name === "Error" ? `YouTube ${lastError.message} 可在扩展设置启用 yt-dlp，或导入音视频转录。`
+    : "无法直接读取 YouTube 音轨。可在扩展设置启用 yt-dlp，或导入音视频转录。");
 }
 
 function infer(worker, samples, job, onStep) {
@@ -345,16 +390,22 @@ async function run(job) {
     await prepareModel(job);
     signal.throwIfAborted();
     await pauseAtBoundary(job);
-    const blob = job.local ? await vclLocalMedia(job.id) : await download(job);
-    signal.throwIfAborted();
-    await pauseAtBoundary(job);
-    await report(job, {phase: "processing", step: "decoding"});
     let samples;
-    try {
-      samples = await decodeTrack(blob);
-    } catch (error) {
-      console.warn("VideoCaptioner audio decode:", error);
-      throw new Error(job.local ? "浏览器无法解码该文件。请检查文件是否损坏，或先转换为 WAV。" : "下载完成，浏览器无法解码这条音轨。");
+    if (job.media.youtube) {
+      samples = await decodeYouTube(job);
+      signal.throwIfAborted();
+      await pauseAtBoundary(job);
+    } else {
+      const blob = job.local ? await vclLocalMedia(job.id) : await download(job);
+      signal.throwIfAborted();
+      await pauseAtBoundary(job);
+      await report(job, {phase: "processing", step: "decoding"});
+      try {
+        samples = await decodeTrack(blob);
+      } catch (error) {
+        console.warn("VideoCaptioner audio decode:", error);
+        throw new Error(job.local ? "浏览器无法解码该文件。请检查文件是否损坏，或先转换为 WAV。" : "下载完成，浏览器无法解码这条音轨。");
+      }
     }
     const inferenceStarted = performance.now();
     result = await recognize(job, samples, draft);
