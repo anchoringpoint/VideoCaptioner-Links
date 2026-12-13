@@ -545,9 +545,9 @@
     });
   }
 
-  async function queueSnapshot({unified = false} = {}) {
+  async function queueSnapshot({unified = false, includeForeground = false} = {}) {
     const queue = await readQueue();
-    const [active, paused] = unified || queue.some(pending)
+    const [active, paused] = unified || includeForeground || queue.some(pending)
       ? await Promise.all([jobStatus(), jobStatus("paused")]) : [];
     const {watchLaterAuto, watchLaterSync} = await chrome.storage.local.get(["watchLaterAuto", "watchLaterSync"]);
     const state = {
@@ -556,6 +556,9 @@
         : item.id === paused?.id ? {...item, progress: {...paused.state, step: "paused"}} : item),
       automatic: watchLaterAuto !== false, sync: watchLaterSync,
     };
+    if (includeForeground && active && !active.queued && !active.local && !terminal(active)) {
+      state.queue.unshift({url: active.url, status: "running", progress: active.state});
+    }
     if (!unified) return state;
     const [local, history] = await Promise.all([readLocalJobs(), readTranscriptionHistory()]);
     const localTasks = local.sort((left, right) => right.createdAt - left.createdAt).map(item => ({
@@ -1229,6 +1232,23 @@
   vclStartLaterLibrary({syncBilibili: syncWatchLater, reconcileYouTube, queueSnapshot, changeQueue});
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type === "vcl-youtube-playlist-progress") {
+      const page = vclVideoPage(sender.url);
+      if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || sender.tab?.incognito
+        || page?.site !== "youtube" || new URL(sender.url).searchParams.get("list") !== "WL"
+        || !Array.isArray(message.urls)) return false;
+      const urls = new Set(message.urls.slice(0, 200).filter(url => vclVideoPage(url)?.site === "youtube"));
+      (async () => {
+        const {queue} = await queueSnapshot({includeForeground: true});
+        const jobs = queue.filter(task => urls.has(task.url));
+        if (!message.includeCached) return {jobs};
+        const [saved, language] = await Promise.all([savedSubtitleKeys(), languageFor()]);
+        const sources = ["site", "manual", language, ...(language === "auto" ? ["en"] : [])];
+        const cached = [...urls].filter(url => sources.some(source => saved.has(`${source}:${url}`)));
+        return {jobs, cached};
+      })().then(reply, () => reply(null));
+      return true;
+    }
     if (message?.type?.startsWith("vcl-batch-")) {
       if (sender.id !== chrome.runtime.id || sender.frameId > 0) return false;
       vclHandleBatch(message, sender, changeQueue).then(reply, error => reply({error: error.message}));

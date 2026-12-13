@@ -1,0 +1,10 @@
+html[data-vcl-youtube-wl-playback] #yf-sidepanel-shadow {
+  display: none !important;
+}
+
+.vcl-youtube-wl-subtitle {
+  display: block;
+  margin-top: 2px;
+  color: var(--yt-spec-text-secondary, #606060);
+  font: 500 12px/1.35 Roboto, Arial, sans-serif;
+}
