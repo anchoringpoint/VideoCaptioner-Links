@@ -2,6 +2,53 @@ html[data-vcl-youtube-wl-playback] #yf-sidepanel-shadow {
   display: none !important;
 }
 
+html[data-vcl-youtube-wl-hover] :is(#tenzaa-aio-btn, #tenzaa-tip),
+html[data-vcl-youtube-wl-playback] ytd-playlist-panel-video-renderer[data-vcl-youtube-wl-removed] {
+  display: none !important;
+}
+
+.vcl-youtube-wl-thumb {
+  position: relative;
+}
+
+.vcl-youtube-wl-remove {
+  position: absolute;
+  z-index: 2;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: #111d;
+  color: #fff;
+  font: 20px/1 system-ui, sans-serif;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+}
+
+.vcl-youtube-wl-thumb:hover > .vcl-youtube-wl-remove,
+.vcl-youtube-wl-remove:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vcl-youtube-wl-remove:hover { background: #111; }
+
+@media (hover: none) {
+  .vcl-youtube-wl-remove { opacity: 1; pointer-events: auto; }
+}
+
+.vcl-youtube-wl-feedback {
+  padding: 8px 16px;
+  color: var(--yt-spec-text-primary, #0f0f0f);
+  font: 500 12px/1.35 Roboto, Arial, sans-serif;
+}
+
 .vcl-youtube-wl-subtitle {
   display: block;
   margin-top: 2px;

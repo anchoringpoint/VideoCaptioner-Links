@@ -1,7 +1,17 @@
 (() => {
   const marker = "data-vcl-youtube-wl-playback";
+  const hovering = "data-vcl-youtube-wl-hover";
+  const removedRow = "data-vcl-youtube-wl-removed";
+  const libraryKey = "vclLaterLibrary:youtube";
   const panelSelector = "ytd-playlist-panel-renderer:not([hidden])";
   const statusClass = "vcl-youtube-wl-subtitle";
+  const thumbClass = "vcl-youtube-wl-thumb";
+  const removeClass = "vcl-youtube-wl-remove";
+  const pendingRemovals = new Set();
+  const confirmedRemovals = new Set();
+  const feedback = document.createElement("div");
+  feedback.className = "vcl-youtube-wl-feedback";
+  feedback.setAttribute("role", "status");
   let jobs = new Map();
   let cached = new Set();
   let cacheKey;
@@ -38,13 +48,89 @@
     if (!panel) return [];
     return [...panel.querySelectorAll("ytd-playlist-panel-video-renderer")].map(row => {
       const link = row.closest('a[href*="/watch?"]') ?? row.querySelector('a[href*="/watch?"]');
-      return {row, url: vclVideoPage(link?.href)?.url};
+      const video = vclVideoPage(link?.href);
+      return {row, id: video?.key, url: video?.url};
     });
+  }
+
+  function showRemovalError(message) {
+    if (!watching) return;
+    const panel = document.querySelector(panelSelector);
+    if (!panel) return;
+    feedback.textContent = message;
+    if (feedback.parentElement !== panel) panel.prepend(feedback);
+  }
+
+  async function removeVideo(entry) {
+    const {row, id} = entry;
+    if (!watching || pendingRemovals.has(id) || confirmedRemovals.has(id)) return;
+    pendingRemovals.add(id);
+    row.setAttribute(removedRow, "");
+    feedback.remove();
+    try {
+      const title = row.querySelector("#video-title")?.textContent?.trim();
+      const result = await chrome.runtime.sendMessage({type: "vcl-later", site: "youtube",
+        action: "remove", ids: [id], playlistTitle: title ?? ""});
+      if (!result?.updated) throw new Error(result?.requestError || result?.failures?.[0] || "移除失败，请重试。");
+      if (watching) confirmedRemovals.add(id);
+    } catch (error) {
+      showRemovalError(error.message);
+    } finally {
+      pendingRemovals.delete(id);
+      if (watching) scheduleRender();
+    }
+  }
+
+  function renderRemove(entry) {
+    const {id, row} = entry;
+    row.toggleAttribute(removedRow, pendingRemovals.has(id) || confirmedRemovals.has(id));
+    const thumb = row.querySelector("ytd-thumbnail, yt-thumbnail-view-model, #thumbnail");
+    if (!id || !thumb) return;
+    thumb.classList.add(thumbClass);
+    let button = thumb.querySelector(`.${removeClass}`);
+    if (button?.dataset.videoId === id) return;
+    button?.remove();
+    button = document.createElement("button");
+    button.type = "button";
+    button.className = removeClass;
+    button.dataset.videoId = id;
+    button.textContent = "🗑︎";
+    button.title = "从稍后再看移除";
+    button.setAttribute("aria-label", button.title);
+    button.addEventListener("pointerdown", event => event.stopPropagation());
+    button.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.isTrusted) void removeVideo(entry);
+    }, {capture: true});
+    thumb.append(button);
+  }
+
+  function updateLibrary(library) {
+    for (const {id} of library?.items ?? []) confirmedRemovals.delete(id);
+    for (const {id, removedAt} of library?.removed ?? []) {
+      if (Date.now() - removedAt < 12_000) confirmedRemovals.add(id);
+    }
+    if (watching) scheduleRender();
+  }
+
+  function updateDownloader(event) {
+    const panel = document.querySelector(panelSelector);
+    const rect = panel?.getBoundingClientRect();
+    const {clientX, clientY} = event;
+    document.documentElement.toggleAttribute(hovering, Boolean(rect?.width && rect.height
+      && clientX >= rect.left && clientX < rect.right && clientY >= rect.top && clientY < rect.bottom));
+  }
+
+  function resetDownloader(event) {
+    if (!event.relatedTarget) document.documentElement.removeAttribute(hovering);
   }
 
   function render() {
     frame = undefined;
-    for (const {row, url} of playlistRows()) {
+    for (const entry of playlistRows()) {
+      renderRemove(entry);
+      const {row, url} = entry;
       const queued = jobs.get(url);
       const current = foreground?.url === url ? foreground : undefined;
       const running = queued?.status === "running" ? queued : current?.status === "running" ? current : undefined;
@@ -106,8 +192,15 @@
     cached.clear();
     cacheKey = undefined;
     observer.disconnect();
+    window.removeEventListener("pointermove", updateDownloader, true);
+    document.documentElement.removeEventListener("mouseout", resetDownloader);
     document.documentElement.removeAttribute(marker);
-    for (const badge of document.querySelectorAll(`.${statusClass}`)) badge.remove();
+    document.documentElement.removeAttribute(hovering);
+    confirmedRemovals.clear();
+    feedback.remove();
+    for (const element of document.querySelectorAll(`.${statusClass}, .${removeClass}`)) element.remove();
+    for (const thumb of document.querySelectorAll(`.${thumbClass}`)) thumb.classList.remove(thumbClass);
+    for (const row of document.querySelectorAll(`[${removedRow}]`)) row.removeAttribute(removedRow);
   }
 
   function navigate() {
@@ -119,6 +212,9 @@
       watching = true;
       document.documentElement.setAttribute(marker, "");
       observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["href"]});
+      window.addEventListener("pointermove", updateDownloader, {capture: true, passive: true});
+      document.documentElement.addEventListener("mouseout", resetDownloader);
+      void chrome.storage.local.get(libraryKey).then(value => { if (watching) updateLibrary(value[libraryKey]); }).catch(() => {});
       timer = setInterval(refresh, 1200);
     }
     if (foreground?.url !== vclVideoPage(location.href)?.url) foreground = undefined;
@@ -139,7 +235,9 @@
     scheduleRender();
   });
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (!watching || area !== "local" || !(changes.watchLaterQueue || changes.subtitleCacheChangedAt || changes.transcriptionLanguage)) return;
+    if (!watching || area !== "local") return;
+    if (changes[libraryKey]) updateLibrary(changes[libraryKey].newValue);
+    if (!(changes.watchLaterQueue || changes.subtitleCacheChangedAt || changes.transcriptionLanguage)) return;
     cacheKey = undefined;
     refresh();
   });

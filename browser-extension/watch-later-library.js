@@ -133,13 +133,21 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     }
     const adding = message.action === "restore" || message.action === "import";
     const ids = new Set(Array.isArray(message.ids) ? message.ids.slice(0, 25) : []);
+    const removeFromPage = site === "youtube" && message.action === "remove" && Number.isInteger(tabId);
     const selected = message.action === "import"
       ? [...new Map([...ids].map(url => vclVideoPage(url)).filter(video => video?.site === site)
         .map(video => [video.key.split("?")[0], {id: site === "youtube" ? video.key : new URL(video.url).pathname.split("/")[2],
           url: video.url, title: video.url}])).values()]
       : (adding ? data.removed : data.items).filter(item => ids.has(item.id));
+    if (!selected.length && removeFromPage && typeof message.playlistTitle === "string" && ids.size === 1) {
+      const [id] = ids;
+      if (typeof id === "string" && /^[\w-]{11}$/.test(id)) {
+        const url = `https://www.youtube.com/watch?v=${id}`;
+        selected.push({id, url, urls: [url], title: message.playlistTitle.trim().slice(0, 400) || url,
+          picture: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`});
+      }
+    }
     if (!selected.length) throw new Error("列表已更新，未找到要操作的视频。");
-    const removeFromPage = site === "youtube" && message.action === "remove" && Number.isInteger(tabId);
     const removedUrls = [];
     const failures = [];
     let updated = 0;
@@ -178,6 +186,10 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     if (!["list", "state", "sync", "pin", "enqueue", "save", "settings", "restore", "import", "remove", "watched", "add-card"].includes(action)) return false;
     if (action === "add-card" && (!fromPage || site !== "youtube" || !Number.isInteger(sender.tab?.id))) return false;
     if (action === "watched" && (!fromPage || vclVideoPage(sender.url)?.url !== message.url)) return false;
+    if (action === "remove" && message.playlistTitle !== undefined) {
+      if (!fromPage || site !== "youtube" || !vclVideoPage(sender.url)
+        || new URL(sender.url).searchParams.get("list") !== "WL") return false;
+    }
     let result;
     if (action === "state") result = snapshot(site);
     else if (action === "list" || action === "sync") {
