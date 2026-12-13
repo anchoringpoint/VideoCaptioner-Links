@@ -767,8 +767,7 @@
       checking: "正在检查本机缓存和站内字幕…",
       priority: message.subtitleTimedOut ? "站内字幕读取超时，已安排本地转录…" : "已优先安排，等待转录开始…",
       resolving: "优先处理当前视频，正在查找音轨…",
-      downloading: message.step === "model" ? "首次转录 · 正在下载语音模型…"
-        : message.step === "youtube-native" ? "正在用本机 yt-dlp 下载音轨…" : "优先转录 · 正在下载音轨…",
+      downloading: message.step === "model" ? "首次转录 · 正在下载语音模型…" : "优先转录 · 正在下载音轨…",
       queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
       ready: warning || message.storageWarning || "",
       canceled: message.message || "已取消本次请求。",

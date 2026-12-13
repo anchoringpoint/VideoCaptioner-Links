@@ -256,7 +256,7 @@
     const visible = visibleRows();
     const labels = {ready: "已缓存字幕", queued: "待处理", running: "正在准备", error: "准备失败", "model-required": "等待安装模型"};
     const tasks = new Map(data.queue.map(job => [job.url, {...job,
-      label: job.waitingForYouTubeTab ? "等待打开 YouTube" : labels[job.status]}]));
+      label: job.waitingForYouTubeVideo ? "等待打开播放页" : labels[job.status]}]));
     for (const tab of siteTabs) tab.setAttribute("aria-pressed", String(tab.dataset.site === site));
     panel.setAttribute("aria-label", `${platform.label} 稍后再看`);
     count.textContent = data.syncedAt || showingHistory || youtubeHeader && data.items.length ? `${visible.length} 项` : "";

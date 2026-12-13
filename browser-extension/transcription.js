@@ -104,7 +104,7 @@
     ];
     const player = responses.find(response => response?.videoDetails?.videoId === videoId
       && response.playabilityStatus?.status === "OK" && !response.videoDetails.isLive);
-    return player && {videoDetails: player.videoDetails, streamingData: player.streamingData};
+    return player && {videoDetails: player.videoDetails, streamingData: player.streamingData, captions: player.captions};
   }
 
   function audioFromYouTubePlayer(player) {
@@ -122,7 +122,7 @@
         const url = new URL(format.url);
         if (url.protocol === "https:" && !url.username && !url.password
           && url.hostname.endsWith(".googlevideo.com") && url.pathname === "/videoplayback") {
-          tracks.set(url.href, {url: url.href, type: format.mimeType.split(";")[0]});
+          tracks.set(url.href, {url: url.href, type: format.mimeType.split(";")[0], length: Number(format.contentLength) || undefined});
         }
       } catch {
         // Ignore an invalid URL returned by the player.
@@ -133,23 +133,49 @@
     return {youtube: true, tracks: [...tracks.values()].slice(0, 4), title, author, description};
   }
 
-  async function nativeYouTubeEnabled() {
-    const {youtubeNativeReady} = await chrome.storage.local.get("youtubeNativeReady");
-    return youtubeNativeReady === true && await chrome.permissions.contains({permissions: ["nativeMessaging"]});
-  }
-
-  async function nativeYouTubeMedia() {
-    return await nativeYouTubeEnabled() ? {youtube: true, tracks: []} : null;
-  }
-
-  async function youtubeAudio(tabId, video) {
+  async function readYouTubePageMedia(tabId, video, language, audioOnly) {
     const [{result}] = await chrome.scripting.executeScript({
       target: {tabId}, world: "MAIN", func: readYouTubePlayer, args: [video.key],
     });
-    const audio = audioFromYouTubePlayer(result) ?? await nativeYouTubeMedia();
-    if (audio) return audio;
-    throw new Error("YouTube 未提供可直接读取的音轨。可在扩展设置启用 yt-dlp，或导入文件转录。",
-      {cause: "youtube-audio-unavailable"});
+    const current = await chrome.tabs.get(tabId).catch(() => null);
+    if (!result || vclVideoPage(current?.url)?.url !== video.url) return null;
+    return (!audioOnly && await vclReadYouTubeCaption(result, language)) || audioFromYouTubePlayer(result);
+  }
+
+  async function prepareYouTubeMedia(video, language, tabId, audioOnly = false, previousClient) {
+    let needsPage = false;
+    let lastFailure;
+    const clients = [...VCL_YOUTUBE_CLIENTS].sort((a, b) => Number(a.id === previousClient) - Number(b.id === previousClient));
+    for (const client of clients) {
+      try {
+        const player = await vclYouTubePlayerRequest(video.key, client);
+        const status = player?.playabilityStatus?.status;
+        if (["LOGIN_REQUIRED", "UNPLAYABLE"].includes(status)) needsPage = true;
+        if (status !== "OK" || player.videoDetails?.videoId !== video.key || player.videoDetails.isLive) continue;
+        const media = (!audioOnly && await vclReadYouTubeCaption(player, language)) || audioFromYouTubePlayer(player);
+        if (media) return media.youtube ? {...media, clientId: client.id} : media;
+      } catch (error) {
+        lastFailure = error;
+      }
+    }
+    const playing = tabId === undefined ? (await readyYouTubeTabs()).find(tab => vclVideoPage(tab.url)?.url === video.url)
+      : {id: tabId};
+    if (playing) {
+      if (!audioOnly && await vclEnsureYouTubeControls(playing.id)) {
+        const result = await chrome.tabs.sendMessage(playing.id, {type: "vcl-youtube-read-transcript", url: video.url},
+          {frameId: 0}).catch(() => null);
+        const current = await chrome.tabs.get(playing.id).catch(() => null);
+        if (result?.transcript && vclVideoPage(current?.url)?.url === video.url) return result;
+      }
+      const media = await readYouTubePageMedia(playing.id, video, language, audioOnly).catch(() => null);
+      if (media) return media;
+    }
+    if (!needsPage && lastFailure) {
+      throw new Error("读取 YouTube 播放信息超时或连接中断。请稍后重试。");
+    }
+    const message = needsPage && !playing ? "YouTube 要求播放验证。请打开对应视频页，按页面提示完成验证。"
+      : "YouTube 暂未提供可直接读取的字幕或音轨。可在播放页重试，或导入本地文件转录。";
+    throw new Error(message, {cause: "youtube-audio-unavailable"});
   }
 
   async function languageFor() {
@@ -201,7 +227,7 @@
       if (needsVideoInfo) await showState(tabId, video.url, {phase: "resolving"});
       const media = part ? await bilibiliAudio(part, lowUsage).catch(error => {
         throw new Error(`无法获取 B 站音轨地址。${bilibiliRequestProblem(error)}`);
-      }) : queued ? await readQueuedYouTube(video, language) : await youtubeAudio(tabId, video);
+      }) : await prepareYouTubeMedia(video, language, tabId, Boolean(requestedLanguage));
       if (media.transcript) {
         await saveSubtitle(cacheKeys, "site", media);
         return {ready: true, source: "site"};
@@ -214,10 +240,7 @@
       }
       if (video.site === "bilibili") await audioReferer(media.urls);
       if (task.canceled) return {canceled: true};
-      if (media.youtube) {
-        media.native = await nativeYouTubeEnabled();
-        media.title ||= queued?.title;
-      }
+      if (media.youtube) media.title ||= queued?.title;
       const response = await jobPage("start", {
         id: task.id, tabId, url: video.url, media,
         language, source, cacheKeys, queued: Boolean(queued),
@@ -229,7 +252,7 @@
       if (task.canceled) return {canceled: true};
       console.warn("VideoCaptioner background transcription:", error);
       return {error: error.name === "Error" ? error.message : "获取音轨失败。请检查网络后重试。",
-        code: ["youtube-audio-unavailable", "youtube-tab-needed"].includes(error.cause) ? error.cause : undefined};
+        code: error.cause === "youtube-audio-unavailable" ? error.cause : undefined};
     } finally {
       starting = undefined;
       void closeIdle();
@@ -277,48 +300,6 @@
   async function readyYouTubeTabs() {
     return (await chrome.tabs.query({url: "https://www.youtube.com/*", status: "complete"}))
       .filter(tab => !tab.incognito && Number.isInteger(tab.id));
-  }
-
-  async function readQueuedYouTube(video, language) {
-    const tabs = await readyYouTubeTabs();
-    const playing = tabs.find(tab => vclVideoPage(tab.url)?.key === video.key);
-    const source = playing ?? tabs.find(tab => tab.active) ?? tabs[0];
-    if (!source) {
-      const media = await nativeYouTubeMedia();
-      if (media) return media;
-      throw new Error("打开 YouTube 后自动准备字幕。", {cause: "youtube-tab-needed"});
-    }
-    let response;
-    try {
-      const [page] = await chrome.scripting.executeScript({
-        target: {tabId: source.id}, func: vclReadYouTubeBackground, args: [video.key, language],
-      });
-      response = page?.result;
-    } catch (error) {
-      const message = error.message || "";
-      const unavailable = /no tab|frame.*removed/i.test(message);
-      if (unavailable && !(await readyYouTubeTabs()).length) {
-        throw new Error("打开 YouTube 后自动准备字幕。", {cause: "youtube-tab-needed"});
-      }
-      const problem = unavailable ? "读取时 YouTube 标签页已关闭或切换，将自动重试。"
-        : /permission|cannot access/i.test(message) ? "扩展需要 YouTube 网站访问权限。请在 Edge 扩展菜单授权后重试。"
-          : "读取 YouTube 视频资料超时或连接中断，将自动重试。";
-      response = {error: problem};
-    }
-    if (response?.transcript) return response;
-    if (playing && await vclEnsureYouTubeControls(playing.id)) {
-      const result = await chrome.tabs.sendMessage(playing.id, {type: "vcl-youtube-read-transcript", url: video.url},
-        {frameId: 0}).catch(() => null);
-      const current = await chrome.tabs.get(playing.id).catch(() => null);
-      if (result?.transcript && vclVideoPage(current?.url)?.key === video.key) return result;
-      const audio = await youtubeAudio(playing.id, video).catch(() => null);
-      if (audio?.tracks.length) return audio;
-    }
-    const audio = audioFromYouTubePlayer(response) ?? await nativeYouTubeMedia();
-    if (audio) return audio;
-    if (response?.error) throw new Error(response.error);
-    throw new Error("暂未取得 YouTube 文字稿或音轨。可打开对应视频页，或在扩展设置启用 yt-dlp。",
-      {cause: "youtube-audio-unavailable"});
   }
 
   function serialQueue(operation) {
@@ -507,11 +488,9 @@
         return;
       }
       const now = Date.now();
-      const available = queue.some(task => task.waitingForYouTubeTab)
-        && ((await readyYouTubeTabs()).length > 0 || Boolean(await nativeYouTubeMedia()));
-      const item = queue.find(task => (!task.waitingForYouTubeTab || available) && (task.automatic
+      const item = queue.find(task => task.automatic
         ? automaticAllowed(task, settings) && (pending(task) || (task.status === "error" && task.retryAt <= now))
-        : pending(task)));
+        : pending(task));
       if (!item) {
         const retryingYouTube = queue.some(task => task.automatic && task.status === "error" && task.retryAt > now
           && vclVideoPage(task.url)?.site === "youtube" && automaticAllowed(task, settings));
@@ -525,13 +504,7 @@
       await saveQueue(queue);
       const result = await start(undefined, vclVideoPage(item.url), item);
       if (result.ok) return;
-      const waitingForTab = result.code === "youtube-tab-needed";
-      updateTask(item, waitingForTab ? "queued" : modelQueueStatus(result), result.error);
-      if (waitingForTab) {
-        item.waitingForYouTubeTab = true;
-        delete item.retryAt;
-        delete item.failures;
-      }
+      updateTask(item, modelQueueStatus(result), result.error);
       if (result.code === "youtube-audio-unavailable") {
         item.waitingForYouTubeVideo = true;
         delete item.retryAt;
@@ -773,7 +746,7 @@
           }
         }
       }
-      if (queue.some(task => pending(task) && !task.waitingForYouTubeTab)) await ensureQueueAlarm();
+      if (queue.some(pending)) await ensureQueueAlarm();
       await saveQueue(queue);
       return {queue};
     });
@@ -906,10 +879,13 @@
     return serialQueue(async () => {
       const queue = await readQueue();
       const retry = queue.filter(task => {
-        if (!task.automatic || task.status !== "error") return false;
         if (vclVideoPage(task.url)?.site === "youtube") {
-          return /^(?:No tab with id:|平台页面没有加载完成|YouTube 播放页(?:尚未就绪|还在加载)|请保留一个已加载的 YouTube 标签页|无法连接音轨下载服务器|音轨下载失败)/i.test(task.message);
+          if (task.waitingForYouTubeTab) return true;
+          if (task.status !== "error") return false;
+          if (task.waitingForYouTubeVideo) return true;
+          return /^(?:No tab with id:|平台页面没有加载完成|YouTube 播放页(?:尚未就绪|还在加载)|请保留一个已加载的 YouTube 标签页|无法连接音轨下载服务器|音轨下载失败|本机 yt-dlp|暂未取得 YouTube 文字稿|无法直接读取 YouTube 音轨)/i.test(task.message);
         }
+        if (!task.automatic || task.status !== "error") return false;
         return task.message === PARTIAL_TRANSCRIPTION_MESSAGE
           || /^无法读取站内字幕。(?:连接失败|请求超时)/.test(task.message)
           || task.message === "无法连接音轨下载服务器，请检查网络后重试。";
@@ -939,14 +915,14 @@
     void serialQueue(async () => {
       const settings = await chrome.storage.local.get(["watchLaterQueue", ...queueSettings]);
       const queue = settings.watchLaterQueue ?? [];
-      const task = queue.find(item => item.url === video?.url && item.automatic
+      const task = queue.find(item => item.url === video?.url
         && item.status === "error" && item.waitingForYouTubeVideo);
-      if (task && automaticAllowed(task, settings)) {
+      if (task && (!task.automatic || automaticAllowed(task, settings))) {
         updateTask(task, "queued");
         await saveQueue(queue);
         return true;
       }
-      return queue.some(item => item.waitingForYouTubeTab && (!item.automatic || automaticAllowed(item, settings)));
+      return false;
     }).then(retry => { if (retry) void runQueue().catch(() => {}); }).catch(() => {});
   }
 
@@ -970,7 +946,8 @@
   chrome.runtime.onInstalled.addListener(details => {
     const upgraded = details.reason === "update" && details.previousVersion
       && details.previousVersion !== chrome.runtime.getManifest().version;
-    const prepare = upgraded ? retryFailedTranscriptionsAfterUpdate() : Promise.resolve();
+    const prepare = upgraded ? chrome.storage.local.remove("youtubeNativeReady").then(retryFailedTranscriptionsAfterUpdate)
+      : Promise.resolve();
     void prepare.finally(() => {
       void startWatching().catch(() => {});
       if (upgraded) void runQueue().catch(() => {});
@@ -1061,7 +1038,7 @@
         youtubeWatchLaterSync: {ok: true, at: library.syncedAt, more: library.more}};
       if (JSON.stringify(queue) !== previousQueueJson) stored.watchLaterQueue = queue;
       await chrome.storage.local.set(stored);
-      if (queue.some(task => pending(task) && !task.waitingForYouTubeTab)) await ensureQueueAlarm();
+      if (queue.some(pending)) await ensureQueueAlarm();
     });
     void result.then(runQueue).catch(() => {});
     return result;
@@ -1225,31 +1202,6 @@
   vclStartBatchRecovery(changeQueue);
   vclStartLaterLibrary({syncBilibili: syncWatchLater, reconcileYouTube, queueSnapshot, changeQueue});
 
-  chrome.runtime.onConnect.addListener(port => {
-    if (port.name !== "vcl-youtube-native-audio" || port.sender?.url !== offscreenPage) return;
-    let host;
-    let closed = false;
-    port.onDisconnect.addListener(() => {
-      closed = true;
-      host?.disconnect();
-    });
-    port.onMessage.addListener(async function request(message) {
-      port.onMessage.removeListener(request);
-      if (!/^[\w-]{11}$/.test(message.videoId ?? "") || !await nativeYouTubeEnabled() || closed) {
-        if (!closed) port.disconnect();
-        return;
-      }
-      host = chrome.runtime.connectNative("com.anchoringpoint.videocaptioner.youtube");
-      host.onMessage.addListener(result => { if (!closed) port.postMessage(result); });
-      host.onDisconnect.addListener(() => {
-        const error = chrome.runtime.lastError?.message;
-        if (!closed && error) port.postMessage({error: "本机 yt-dlp 已退出。请在扩展设置重新测试连接。"});
-        if (!closed) port.disconnect();
-      });
-      host.postMessage({type: "download", videoId: message.videoId});
-    });
-  });
-
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message?.type?.startsWith("vcl-batch-")) {
       if (sender.id !== chrome.runtime.id || sender.frameId > 0) return false;
@@ -1257,17 +1209,6 @@
       return true;
     }
     const fromOptions = sender.id === chrome.runtime.id && sender.url?.split("#", 1)[0] === optionsPage;
-    if (fromOptions && message?.type === "vcl-youtube-native-ready") {
-      serialQueue(async () => {
-        await chrome.storage.local.set({youtubeNativeReady: true});
-        const queue = await readQueue();
-        const retry = queue.filter(task => task.automatic && task.status === "error" && (task.waitingForYouTubeVideo
-          || /^(?:暂未取得 YouTube 文字稿|无法直接读取 YouTube 音轨|YouTube 音轨下载失败)/.test(task.message)));
-        for (const task of retry) updateTask(task, "queued");
-        if (retry.length) await saveQueue(queue);
-      }).then(runQueue).then(() => reply(true), () => reply(false));
-      return true;
-    }
     if (sender.id === chrome.runtime.id && sender.url === popupPage
       && ["vcl-popup-snapshot", "vcl-popup-transcript"].includes(message?.type)) {
       const result = message.type === "vcl-popup-snapshot" ? popupSnapshot(message) : popupTranscript(message.target);
@@ -1313,14 +1254,7 @@
     if (message?.type === "vcl-offscreen-refresh-youtube" && sender.url === offscreenPage) {
       const video = vclVideoPage(message.url);
       if (video?.site !== "youtube") return false;
-      readyYouTubeTabs().then(async tabs => {
-        const tab = tabs.find(item => vclVideoPage(item.url)?.url === video.url) ?? tabs[0];
-        if (!tab) return [];
-        const [page] = await chrome.scripting.executeScript({
-          target: {tabId: tab.id}, func: vclReadYouTubeBackground, args: [video.key, "auto", true],
-        });
-        return audioFromYouTubePlayer(page?.result)?.tracks ?? [];
-      }).then(reply, () => reply([]));
+      prepareYouTubeMedia(video, "auto", undefined, true, message.clientId).then(result => reply(result.tracks ?? []), () => reply([]));
       return true;
     }
     if (fromOptions && ["vcl-cache-stats", "vcl-cache-clear"].includes(message?.type)) {

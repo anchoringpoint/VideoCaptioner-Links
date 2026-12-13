@@ -4,6 +4,7 @@ import {idleRelease} from "./idle-release.js";
 
 const INFERENCE_STEP_TIMEOUT_MS = 120_000;
 const MAX_AUDIO_DOWNLOAD_BYTES = 192 * 1024 * 1024;
+const YOUTUBE_RANGE_BYTES = 1024 * 1024;
 const AUDIO_TOO_LARGE = "音轨超过扩展的 192 MB 下载上限。可复制原视频链接，用桌面版转录。";
 const QUIET_REST_RATIO = 2;
 let active;
@@ -108,8 +109,8 @@ function waitForIdleWindow(job, milliseconds) {
   });
 }
 
-async function downloadTrack(job, url, type) {
-  const {signal} = job.controller;
+async function downloadTrack(job, url, type, rangeRequest) {
+  const signal = rangeRequest?.signal ?? job.controller.signal;
   const connection = new AbortController();
   const abort = () => connection.abort(signal.reason);
   signal.throwIfAborted();
@@ -119,14 +120,14 @@ async function downloadTrack(job, url, type) {
     clearTimeout(timer);
     timer = setTimeout(() => connection.abort(new Error("音轨下载超时，请检查网络后重试。")), milliseconds);
   };
-  let total;
-  let received = 0;
+  let total = rangeRequest?.length;
+  let received = rangeRequest?.start ?? 0;
   let lastUpdate = -Infinity;
   const parts = [];
   try {
     do {
       resetTimeout(12_000);
-      const end = job.media.youtube ? Math.min(received + 8 * 1024 * 1024, total ?? Infinity) - 1 : "";
+      const end = job.media.youtube ? Math.min(received + YOUTUBE_RANGE_BYTES, rangeRequest?.end ?? total ?? Infinity) - 1 : "";
       const response = await fetch(url, {
         credentials: "omit", redirect: job.media.youtube ? "follow" : "error", cache: "no-store",
         headers: {Range: `bytes=${received}-${end}`}, signal: connection.signal,
@@ -140,11 +141,12 @@ async function downloadTrack(job, url, type) {
       resetTimeout(45_000);
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
       if (response.status === 206) {
-        if (!range || Number(range[1]) !== received || (total && total !== Number(range[3]))) {
+        if (!range || Number(range[1]) !== received || (total && total !== Number(range[3]))
+          || (rangeRequest && Number(range[2]) >= rangeRequest.end)) {
           throw new Error("下载服务器返回了不完整的音轨。");
         }
         total = Number(range[3]);
-      } else if (received) {
+      } else if (received || rangeRequest) {
         throw new Error("下载服务器无法继续传输音轨。");
       } else {
         total = response.headers.get("content-encoding") ? undefined
@@ -161,7 +163,7 @@ async function downloadTrack(job, url, type) {
         resetTimeout(45_000);
         parts.push(value);
         received += value.byteLength;
-        if (performance.now() - lastUpdate >= 200) {
+        if (!rangeRequest && performance.now() - lastUpdate >= 200) {
           lastUpdate = performance.now();
           void report(job, {phase: "downloading", received, total});
         }
@@ -169,8 +171,8 @@ async function downloadTrack(job, url, type) {
       if (received === previous || (range && received !== Number(range[2]) + 1) || (total && received > total)) {
         throw new Error("音轨下载未完成，请重试。");
       }
-    } while (total && received < total);
-    await report(job, {phase: "downloading", received, total: total ?? received});
+    } while (total && received < (rangeRequest?.end ?? total));
+    if (!rangeRequest) await report(job, {phase: "downloading", received, total: total ?? received});
     return new Blob(parts, {type});
   } finally {
     connection.abort();
@@ -208,18 +210,42 @@ async function decodeTrack(blob) {
   return samples;
 }
 
+async function downloadYouTubeTrack(job, {url, type, length}) {
+  if (length > MAX_AUDIO_DOWNLOAD_BYTES) throw new Error(AUDIO_TOO_LARGE);
+  if (!(length > YOUTUBE_RANGE_BYTES)) return downloadTrack(job, url, type);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([job.controller.signal, controller.signal]);
+  const parts = [];
+  try {
+    const ranges = Array.from({length: Math.ceil(length / YOUTUBE_RANGE_BYTES)}, (_, index) => ({
+      start: index * YOUTUBE_RANGE_BYTES, end: Math.min(length, (index + 1) * YOUTUBE_RANGE_BYTES),
+      length, signal,
+    }));
+    for (let index = 0; index < ranges.length; index += 3) {
+      const batch = ranges.slice(index, index + 3);
+      parts.push(...await Promise.all(batch.map(range => downloadTrack(job, url, type, range))));
+      await report(job, {phase: "downloading", received: batch.at(-1).end, total: length});
+    }
+    return new Blob(parts, {type});
+  } catch {
+    controller.abort();
+    job.controller.signal.throwIfAborted();
+    return downloadTrack(job, url, type);
+  }
+}
+
 async function decodeYouTube(job) {
   const signal = job.controller.signal;
   const tried = new Set();
   let lastError;
   let tracks = job.media.tracks;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    for (const {url, type} of tracks) {
-      if (tried.has(url)) continue;
-      tried.add(url);
+    for (const track of tracks) {
+      if (tried.has(track.url)) continue;
+      tried.add(track.url);
       try {
         void report(job, {phase: "downloading", received: 0});
-        const blob = await downloadTrack(job, url, type);
+        const blob = await downloadYouTubeTrack(job, track);
         signal.throwIfAborted();
         await report(job, {phase: "processing", step: "decoding"});
         return await decodeTrack(blob);
@@ -229,22 +255,14 @@ async function decodeYouTube(job) {
       }
     }
     if (attempt === 0 && tracks.length) {
-      tracks = await chrome.runtime.sendMessage({type: "vcl-offscreen-refresh-youtube", url: job.url}).catch(() => []);
+      tracks = await chrome.runtime.sendMessage({
+        type: "vcl-offscreen-refresh-youtube", url: job.url, clientId: job.media.clientId,
+      }).catch(() => []);
     }
   }
   signal.throwIfAborted();
-  const video = vclVideoPage(job.url);
-  if (job.media.native) {
-    void report(job, {phase: "downloading", step: "youtube-native", received: 0});
-    const audio = await nativeYouTubeAudio(video.key, signal);
-    if (audio) {
-      await report(job, {phase: "processing", step: "decoding"});
-      return decodeTrack(audio);
-    }
-    throw new Error("本机 yt-dlp 连接不可用。请在扩展设置重新测试连接。");
-  }
-  throw new Error(lastError?.name === "Error" ? `YouTube ${lastError.message} 可在扩展设置启用 yt-dlp，或导入音视频转录。`
-    : "无法直接读取 YouTube 音轨。可在扩展设置启用 yt-dlp，或导入音视频转录。");
+  throw new Error(lastError?.name === "Error" ? `YouTube ${lastError.message} 可在视频页重试，或导入音视频转录。`
+    : "无法直接读取 YouTube 音轨。可在播放页重试，或导入音视频转录。");
 }
 
 function infer(worker, samples, job, onStep) {

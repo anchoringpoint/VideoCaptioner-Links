@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VideoCaptioner Links · 复制字幕给 AI",
-  "version": "0.8.27",
+  "version": "0.8.28",
   "minimum_chrome_version": "116",
   "description": "在 B 站和 YouTube 播放页一键复制字幕给 AI。支持两站「稍后再看」管理、字幕任务和本地 SenseVoice 转录。",
   "homepage_url": "https://github.com/anchoringpoint/VideoCaptioner-Links",
@@ -12,7 +12,6 @@
     "128": "icon-v-128.png"
   },
   "permissions": ["alarms", "clipboardWrite", "offscreen", "storage", "scripting", "webRequest", "declarativeNetRequestWithHostAccess", "notifications"],
-  "optional_permissions": ["nativeMessaging"],
   "host_permissions": [
     "https://www.bilibili.com/*", "https://api.bilibili.com/*", "https://*.hdslb.com/*",
     "https://*.bilivideo.com/*", "https://*.bilivideo.cn/*", "https://upos-hz-mirrorakam.akamaized.net/*",

@@ -284,22 +284,3 @@ setInterval(() => {
   if (document.visibilityState === "visible") void vclCheckInstalledUpdate();
 }, 2000);
 void updateCache();
-document.querySelector("#youtube-native-enable").addEventListener("click", async event => {
-  const button = event.currentTarget;
-  const status = document.querySelector("#youtube-native-status");
-  button.disabled = true;
-  try {
-    const granted = await chrome.permissions.request({permissions: ["nativeMessaging"]});
-    if (!granted) {
-      status.textContent = "尚未允许连接本机工具。";
-      return;
-    }
-    const response = await chrome.runtime.sendNativeMessage("com.anchoringpoint.videocaptioner.youtube", {type: "ping"});
-    status.textContent = response.ok ? `已连接 yt-dlp ${response.version}` : response.error;
-    if (response.ok) await chrome.runtime.sendMessage({type: "vcl-youtube-native-ready"});
-  } catch {
-    status.textContent = "无法连接。请安装 Windows 连接工具，并核对浏览器和扩展 ID。";
-  } finally {
-    button.disabled = false;
-  }
-});

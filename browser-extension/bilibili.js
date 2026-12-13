@@ -1,6 +1,6 @@
 const API = "https://api.bilibili.com";
 importScripts("video-page.js", "watch-later-data.js", "watch-later-platforms.js", "watch-later-library.js", "local-files.js", "subtitle-cache.js", "local-update.js", "model-queue.js",
-  "ai-platforms.js", "ai-launch.js", "collection-data.js", "collection-source.js", "batch-group.js", "batch-background.js", "youtube-background-media.js", "transcription.js", "youtube-controls.js");
+  "ai-platforms.js", "ai-launch.js", "collection-data.js", "collection-source.js", "batch-group.js", "batch-background.js", "youtube-player.js", "transcription.js", "youtube-controls.js");
 
 const localUpdateAlarm = "vcl-local-update";
 
