@@ -34,6 +34,9 @@
 .vcl-later-card-button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
 .vcl-later-card-button[aria-busy="true"] { cursor: progress; }
 .vcl-later-card-button[data-saved="true"] { color: #c9f1d7; }
+.vcl-later-card-host > .vcl-later-card-underlay:not(:focus-visible) { opacity: 0; pointer-events: none; }
+.vcl-later-card-overlay { position: fixed; z-index: 2200; opacity: 1; pointer-events: auto; }
+.vcl-later-card-overlay[data-compact="true"] > span { display: none; }
 
 .vcl-later-card-feedback {
   position: fixed;

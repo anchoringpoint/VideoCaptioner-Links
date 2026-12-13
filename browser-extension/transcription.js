@@ -97,13 +97,17 @@
     return closing;
   }
 
-  function readYouTubeAudio(videoId) {
+  function readYouTubePlayer(videoId) {
     const responses = [
       document.getElementById("movie_player")?.getPlayerResponse?.(),
       window.ytInitialPlayerResponse,
     ];
     const player = responses.find(response => response?.videoDetails?.videoId === videoId
       && response.playabilityStatus?.status === "OK" && !response.videoDetails.isLive);
+    return player && {videoDetails: player.videoDetails, streamingData: player.streamingData};
+  }
+
+  function audioFromYouTubePlayer(player) {
     const streaming = player?.streamingData;
     const audio = (streaming?.adaptiveFormats ?? [])
       .filter(format => /^audio\/(mp4|webm)\b/.test(format.mimeType ?? "") && format.url && !format.drmFamilies?.length)
@@ -112,29 +116,27 @@
     const combined = (streaming?.formats ?? [])
       .filter(format => /^video\/mp4\b.*\bmp4a\./.test(format.mimeType ?? "") && format.url && !format.drmFamilies?.length)
       .sort((a, b) => a.bitrate - b.bitrate);
-    return {
-      formats: [...audio, ...combined].map(format => ({url: format.url, type: format.mimeType.split(";")[0]})),
-      title: player?.videoDetails?.title,
-        author: player?.videoDetails?.author,
-      description: player?.videoDetails?.shortDescription,
-    };
-  }
-
-  async function youtubeAudio(tabId, video) {
-    const [{result}] = await chrome.scripting.executeScript({
-      target: {tabId}, world: "MAIN", func: readYouTubeAudio, args: [video.key],
-    });
-    for (const format of result?.formats ?? []) {
+    for (const format of [...audio, ...combined]) {
       try {
         const url = new URL(format.url);
         if (url.protocol === "https:" && !url.username && !url.password
           && url.hostname.endsWith(".googlevideo.com") && url.pathname === "/videoplayback") {
-          return {urls: [url.href], type: format.type, title: result.title, author: result.author, description: result.description};
+          const {title, author, shortDescription: description} = player.videoDetails;
+          return {urls: [url.href], type: format.mimeType.split(";")[0], title, author, description};
         }
       } catch {
         // Ignore an invalid URL returned by the player.
       }
     }
+    return null;
+  }
+
+  async function youtubeAudio(tabId, video) {
+    const [{result}] = await chrome.scripting.executeScript({
+      target: {tabId}, world: "MAIN", func: readYouTubePlayer, args: [video.key],
+    });
+    const audio = audioFromYouTubePlayer(result);
+    if (audio) return audio;
     throw new Error("YouTube 未提供可直接读取的音轨。可导入本地音视频文件转录。",
       {cause: "youtube-audio-unavailable"});
   }
@@ -188,7 +190,7 @@
       if (needsVideoInfo) await showState(tabId, video.url, {phase: "resolving"});
       const media = part ? await bilibiliAudio(part, lowUsage).catch(error => {
         throw new Error(`无法获取 B 站音轨地址。${bilibiliRequestProblem(error)}`);
-      }) : queued ? await readQueuedYouTube(video) : await youtubeAudio(tabId, video);
+      }) : queued ? await readQueuedYouTube(video, language) : await youtubeAudio(tabId, video);
       if (media.transcript) {
         await saveSubtitle(cacheKeys, "site", media);
         return {ready: true, source: "site"};
@@ -256,20 +258,26 @@
       : settings.watchLaterAuto !== false && settings.watchLaterSync?.ok;
   }
 
-  function readQueuedYouTube(video) {
-    return vclWithLaterTab(video.url, url => vclVideoPage(url)?.key === video.key, async tabId => {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        if (await vclEnsureYouTubeControls(tabId)) {
-          const result = await chrome.tabs.sendMessage(tabId, {type: "vcl-youtube-read-transcript", url: video.url},
-            {frameId: 0}).catch(() => null);
-          if (result?.transcript) return result;
-          if (result?.reason === "no-transcript") return youtubeAudio(tabId, video);
-          if (result?.error && result.reason !== "not-ready") throw new Error(result.error);
-        }
-        await new Promise(resolve => setTimeout(resolve, 500));
-      }
-      throw new Error("YouTube 播放页尚未就绪，请打开该视频后重试。");
-    });
+  async function readQueuedYouTube(video, language) {
+    const tabs = (await chrome.tabs.query({url: "https://www.youtube.com/*", status: "complete"}))
+      .filter(tab => !tab.incognito && Number.isInteger(tab.id));
+    const playing = tabs.find(tab => vclVideoPage(tab.url)?.key === video.key);
+    const source = playing ?? tabs.find(tab => tab.active) ?? tabs[0];
+    if (!source) throw new Error("请保留一个已加载的 YouTube 标签页，稍后再看任务会重试。");
+    const [page] = await chrome.scripting.executeScript({
+      target: {tabId: source.id}, func: vclReadYouTubeBackground, args: [video.key, language],
+    }).catch(() => []);
+    if (page?.result?.transcript) return page.result;
+    if (playing && await vclEnsureYouTubeControls(playing.id)) {
+      const result = await chrome.tabs.sendMessage(playing.id, {type: "vcl-youtube-read-transcript", url: video.url},
+        {frameId: 0}).catch(() => null);
+      if (result?.transcript) return result;
+      const audio = await youtubeAudio(playing.id, video).catch(() => null);
+      if (audio) return audio;
+    }
+    const audio = audioFromYouTubePlayer(page?.result);
+    if (audio) return audio;
+    throw new Error("暂未取得 YouTube 文字稿或可直接读取的音轨。可打开该视频后重试。", {cause: "youtube-audio-unavailable"});
   }
 
   function serialQueue(operation) {

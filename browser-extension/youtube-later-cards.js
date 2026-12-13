@@ -4,11 +4,15 @@
   document.querySelectorAll(".vcl-later-card-button, .vcl-later-card-feedback").forEach(node => node.remove());
   const thumbnails = "ytd-thumbnail a#thumbnail[href], yt-lockup-view-model a[class*='__content-image'][href], yt-lockup-view-model a[href]:has(yt-thumbnail-view-model)";
   const cardSelector = "ytd-video-renderer, ytd-rich-grid-media, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model";
+  const previewSelector = "ytd-video-preview, ytd-inline-player-renderer, #inline-preview-player, .ytp-inline-preview-controls";
   const cacheKey = "vclLaterLibrary:youtube";
   const records = new Map();
   const operations = new Set();
   let saved = new Set();
   let feedbackTimer;
+  let hovered;
+  let pointer;
+  let frame;
   const feedback = document.createElement("div");
   feedback.className = "vcl-later-card-feedback";
   feedback.setAttribute("role", "status");
@@ -27,19 +31,11 @@
     feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 4500);
   }
 
-  function update(record) {
-    const {button, label, anchor, host} = record;
-    const video = videoAt(anchor);
-    const box = anchor.getBoundingClientRect();
-    const parent = host.getBoundingClientRect();
-    button.hidden = !video || box.width <= 0 || box.height <= 0;
-    if (button.hidden) return;
-    button.style.setProperty("--vcl-card-top", `${box.top - parent.top - host.clientTop + host.scrollTop + 6}px`);
-    button.style.setProperty("--vcl-card-right", `${box.right - parent.left - host.clientLeft + host.scrollLeft - 6}px`);
+  function updateButton({button, label}, video) {
     const added = saved.has(video.key);
     const busy = operations.has(video.key);
     const text = added ? "已添加" : busy ? "正在添加…" : "添加至稍后再看";
-    label.textContent = text;
+    if (label.textContent !== text) label.textContent = text;
     button.title = added ? "已在稍后再看" : text;
     button.setAttribute("aria-label", button.title);
     button.setAttribute("aria-busy", String(busy));
@@ -47,20 +43,33 @@
     button.dataset.saved = String(added);
   }
 
-  function updateVideo(id) {
-    for (const record of records.values()) if (videoAt(record.anchor)?.key === id) update(record);
+  function update(record) {
+    const {button, anchor, host, card} = record;
+    const box = anchor.getBoundingClientRect();
+    const parent = host.getBoundingClientRect();
+    const video = videoAt(anchor);
+    button.hidden = !video || box.width <= 0 || box.height <= 0;
+    if (button.hidden) return;
+    const cardBox = card.getBoundingClientRect();
+    record.bounds = {top: box.top - cardBox.top, left: box.left - cardBox.left, width: box.width, height: box.height};
+    button.style.setProperty("--vcl-card-top", `${box.top - parent.top - host.clientTop + host.scrollTop + 6}px`);
+    button.style.setProperty("--vcl-card-right", `${box.right - parent.left - host.clientLeft + host.scrollLeft - 6}px`);
+    updateButton(record, video);
   }
 
-  async function add(event, anchor) {
+  function updateVideo(id) {
+    for (const record of records.values()) if (videoAt(record.anchor)?.key === id) update(record);
+    if (hovered?.video.key === id) updateButton(overlay, hovered.video);
+  }
+
+  async function add(event, video, card) {
     if (!event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
-    const video = videoAt(anchor);
     if (!video || saved.has(video.key) || operations.has(video.key)) return;
     operations.add(video.key);
     updateVideo(video.key);
     try {
-      const card = anchor.closest(cardSelector);
       const title = card?.querySelector("#video-title, h3 a, [class*='__title']")?.textContent;
       const result = await chrome.runtime.sendMessage({type: "vcl-later", site: "youtube", action: "add-card", url: video.url, title});
       if (!result?.added) throw new Error(result?.requestError || "未收到 YouTube 的确认，请重试。");
@@ -79,11 +88,10 @@
       const record = records.get(target);
       if (record) update(record);
     }
+    if (hovered) scheduleOverlay();
   });
 
-  function attach(anchor) {
-    const host = anchor.parentElement;
-    if (!host || !anchor.closest(cardSelector) || records.has(anchor) || !videoAt(anchor)) return;
+  function makeButton(onClick) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "vcl-later-card-button";
@@ -99,11 +107,65 @@
     svg.append(path);
     const label = document.createElement("span");
     button.append(svg, label);
-    button.addEventListener("click", event => void add(event, anchor), {capture: true});
+    button.addEventListener("click", onClick, {capture: true});
+    return {button, label};
+  }
+
+  const overlay = makeButton(event => void add(event, hovered?.video, hovered?.record.card));
+  overlay.button.classList.add("vcl-later-card-overlay");
+  overlay.button.hidden = true;
+  document.body.append(overlay.button);
+
+  function setHovered(next) {
+    if (hovered?.record !== next?.record) {
+      hovered?.record.button.classList.remove("vcl-later-card-underlay");
+      next?.record.button.classList.add("vcl-later-card-underlay");
+    }
+    hovered = next;
+    overlay.button.hidden = !next;
+    if (!next) return;
+    const {record, rect, video, preview} = next;
+    overlay.button.dataset.compact = String(rect.width < 160);
+    overlay.button.style.setProperty("--vcl-card-top", `${Math.round(rect.top + 6)}px`);
+    overlay.button.style.setProperty("--vcl-card-right", `${Math.round(rect.right - (preview ? 40 : 6))}px`);
+    updateButton(overlay, video);
+  }
+
+  function placeOverlay() {
+    frame = undefined;
+    if (!pointer || !chrome.runtime?.id) return setHovered(null);
+    const {x, y} = pointer;
+    const stack = document.elementsFromPoint(x, y);
+    const onButton = overlay.button.contains(stack[0] ?? null);
+    const target = onButton ? stack.find(node => !overlay.button.contains(node)) : stack[0];
+    const card = target?.closest(cardSelector);
+    const record = records.get(card?.querySelector(thumbnails)) ?? hovered?.record;
+    if (!record?.bounds || !record.card.isConnected) return setHovered(null);
+    const box = record.card.getBoundingClientRect();
+    const {top, left, width, height} = record.bounds;
+    const rect = new DOMRect(box.left + left, box.top + top, width, height);
+    const preview = target?.closest(previewSelector) || record.card.querySelector(`${previewSelector}, video`);
+    const inThumbnail = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    if (!box.width || (card !== record.card && (!inThumbnail || !preview))) return setHovered(null);
+    const video = videoAt(record.anchor) ?? (hovered?.record === record ? hovered.video : null);
+    const previewing = Boolean(preview?.getClientRects().length || onButton && hovered?.record === record && hovered.preview);
+    if (video) setHovered({record, rect, video, preview: previewing});
+    else setHovered(null);
+  }
+
+  function scheduleOverlay() {
+    if (!frame) frame = requestAnimationFrame(placeOverlay);
+  }
+
+  function attach(anchor) {
+    const host = anchor.parentElement;
+    const card = anchor.closest(cardSelector);
+    if (!host || !card || records.has(anchor) || !videoAt(anchor)) return;
+    const {button, label} = makeButton(event => void add(event, videoAt(anchor), card));
     host.classList.add("vcl-later-card-host");
     if (getComputedStyle(host).position === "static") host.classList.add("vcl-later-thumbnail");
     anchor.after(button);
-    const record = {anchor, host, button, label};
+    const record = {anchor, host, card, button, label};
     records.set(anchor, record);
     resize.observe(anchor);
     update(record);
@@ -138,11 +200,23 @@
       records.delete(anchor);
       if (anchor.isConnected) attach(anchor);
     }
+    if (hovered) scheduleOverlay();
   });
   function updateSaved(state) {
     saved = new Set(state?.items?.map(row => row.id));
     for (const record of records.values()) update(record);
+    if (hovered) updateButton(overlay, hovered.video);
   }
+  document.addEventListener("pointermove", event => {
+    if (event.pointerType !== "mouse" || !chrome.runtime?.id) return;
+    pointer = {x: event.clientX, y: event.clientY};
+    scheduleOverlay();
+  }, {capture: true, passive: true});
+  const dismiss = () => { pointer = undefined; setHovered(null); };
+  document.documentElement.addEventListener("mouseleave", dismiss);
+  document.addEventListener("yt-navigate-start", dismiss);
+  document.addEventListener("scroll", scheduleOverlay, {capture: true, passive: true});
+  window.addEventListener("resize", scheduleOverlay);
   chrome.storage.local.get(cacheKey).then(result => updateSaved(result[cacheKey])).catch(() => {});
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes[cacheKey]) updateSaved(changes[cacheKey].newValue);

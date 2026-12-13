@@ -129,7 +129,7 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
       if (!data.autoRemove) return null;
       const {pins} = await snapshot(site, data);
       const item = data.items.find(row => !pins.includes(row.id) && (row.parts?.at(-1)?.url ?? row.url) === message.url);
-      return item ? mutate(site, {action: "remove", ids: [item.id]}) : null;
+      return item ? mutate(site, {action: "remove", ids: [item.id]}, tabId) : null;
     }
     const adding = message.action === "restore" || message.action === "import";
     const ids = new Set(Array.isArray(message.ids) ? message.ids.slice(0, 25) : []);
