@@ -52,7 +52,7 @@ function vclReadYouTubeLater(html) {
       const url = `https://www.youtube.com/watch?v=${id}`;
       return [{id, url, title: text(item.title), author: text(item.shortBylineText), duration,
         progress: Math.round(duration * percent / 100), percent, picture: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
-        unavailable: item.isPlayable === false, urls: [url]}];
+        setVideoId: item.setVideoId ?? item.playlistSetVideoId, unavailable: item.isPlayable === false, urls: [url]}];
     });
     if (items.length && !videos.length) return null;
     return {items: videos, more: items.some(item => item.continuationItemRenderer)};

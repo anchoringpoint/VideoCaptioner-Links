@@ -156,6 +156,8 @@
       deleteButton.setAttribute("aria-label", `${deleteButton.title} ${row.title}`);
       deleteButton.disabled = working;
       deleteButton.addEventListener("click", event => {
+        event.preventDefault();
+        event.stopPropagation();
         if (event.isTrusted && !working) void request("remove", {ids: [row.id]});
       });
       thumb.append(deleteButton);
@@ -246,7 +248,8 @@
       data = next;
       selection = new Set([...selection].filter(id => data.items.some(row => row.id === id)));
       if (!background && next.failures?.length) feedback = `${next.updated ? `已处理 ${next.updated} 项。` : ""}${next.failures[0]}`;
-      else if (!background && next.updated) feedback = `已更新 ${next.updated} 项。`;
+      else if (!background && next.updated) feedback = action === "remove"
+        ? `已从稍后再看移除 ${next.updated} 项。` : `已更新 ${next.updated} 项。`;
       else if (action === "enqueue") feedback = "所选视频已加入转录队列。";
     } catch (error) {
       if (token === generation) feedback = error.message;

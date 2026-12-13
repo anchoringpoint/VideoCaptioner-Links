@@ -69,7 +69,7 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
       const title = typeof message.title === "string" ? message.title.trim().slice(0, 400) : "";
       const item = {id: video.key, url: video.url, urls: [video.url], title: title || video.url, duration: 0,
         progress: 0, percent: 0, picture: `https://i.ytimg.com/vi/${video.key}/mqdefault.jpg`};
-      await vclYouTubeLaterAddFromTab(tabId, item.id);
+      await vclYouTubeLaterEditFromTab(tabId, item, "add");
       const confirmed = {...(data.items.find(row => row.id === item.id) ?? item), confirmedAddedAt: Date.now()};
       data = {...data, items: [confirmed, ...data.items.filter(row => row.id !== item.id)],
         removed: data.removed.filter(row => row.id !== item.id), error: ""};
@@ -120,24 +120,33 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
           url: video.url, title: video.url}])).values()]
       : (adding ? data.removed : data.items).filter(item => ids.has(item.id));
     if (!selected.length) throw new Error("列表已更新，未找到要操作的视频。");
+    const removeFromPage = site === "youtube" && message.action === "remove" && Number.isInteger(tabId);
+    const removedUrls = [];
     const failures = [];
     let updated = 0;
     for (const item of selected) {
       try {
         if (site === "bilibili") await vclBilibiliLaterChange(adding ? "add" : "remove", item);
         else if (adding) await vclYouTubeLaterAdd(item);
+        else if (removeFromPage) await vclYouTubeLaterEditFromTab(tabId, item, "remove");
         else await vclYouTubeLaterRemove(item);
         if (adding) data = {...data, removed: data.removed.filter(row => row.id !== item.id)};
         else data = {...data, items: data.items.filter(row => row.id !== item.id),
           removed: [{...item, removedAt: Date.now()}, ...data.removed.filter(row => row.id !== item.id)].slice(0, 150)};
         await chrome.storage.local.set({[name(site)]: data});
-        if (site === "youtube" && !adding) await reconcileYouTube(data, item.url);
+        if (removeFromPage) removedUrls.push(item.url);
+        else if (site === "youtube" && !adding) await reconcileYouTube(data, item.url);
         updated += 1;
       } catch (error) {
         failures.push(error.message || "操作未获平台确认。");
       }
     }
-    if (updated) data = await sync(site, true, data);
+    if (removedUrls.length) {
+      void serial(site, async () => {
+        for (const url of removedUrls) await reconcileYouTube(data, url);
+        await sync(site, true, data);
+      }).catch(() => {});
+    } else if (updated) data = await sync(site, true, data);
     return {...await snapshot(site, data), updated, failures};
   }
 
@@ -151,7 +160,7 @@ function vclStartLaterLibrary({syncBilibili, reconcileYouTube, queueSnapshot, ch
     if (action === "add-card" && (!fromPage || site !== "youtube" || !Number.isInteger(sender.tab?.id))) return false;
     if (action === "watched" && (!fromPage || vclVideoPage(sender.url)?.url !== message.url)) return false;
     const result = action === "state" ? snapshot(site) : action === "list" || action === "sync"
-      ? serial(site, async () => snapshot(site, await sync(site, action === "sync"))) : serial(site, () => mutate(site, message, sender.tab?.id));
+      ? serial(site, async () => snapshot(site, await sync(site, action === "sync"))) : serial(site, () => mutate(site, message, fromPage ? sender.tab?.id : undefined));
     result.then(reply, error => reply({requestError: error.message}));
     return true;
   });

@@ -136,21 +136,26 @@ async function vclYouTubeLaterRemove(item) {
   });
 }
 
-async function vclYouTubeLaterAddFromTab(tabId, videoId) {
+async function vclYouTubeLaterEditFromTab(tabId, item, operation) {
+  const {id, setVideoId} = item;
+  const edit = operation === "add" ? {action: "ACTION_ADD_VIDEO", addedVideoId: id}
+    : typeof setVideoId === "string" && /^[\w-]{1,128}$/.test(setVideoId) ? {action: "ACTION_REMOVE_VIDEO", setVideoId}
+      : {action: "ACTION_REMOVE_VIDEO_BY_VIDEO_ID", removedVideoId: id};
   const [reply] = await chrome.scripting.executeScript({
-    target: {tabId}, world: "MAIN", args: [videoId],
-    func: async id => {
+    target: {tabId}, world: "MAIN", args: [id, edit, operation === "add" ? "添加" : "移除"],
+    func: async (id, action, label) => {
       const origin = "https://www.youtube.com";
       if (location.origin !== origin || !/^[\w-]{11}$/.test(id)) return "无法确认当前 YouTube 页面或视频地址。";
       const config = window.ytcfg;
       const context = config?.get("INNERTUBE_CONTEXT");
-      if (config?.get("LOGGED_IN") === false) return "请先登录 YouTube，再添加到稍后再看。";
+      const login = label === "添加" ? "请先登录 YouTube，再添加到稍后再看。" : "请先登录 YouTube，再从稍后再看移除。";
+      if (config?.get("LOGGED_IN") === false) return login;
       const cookies = new Map(document.cookie.split(/;\s*/).map(value => {
         const equals = value.indexOf("=");
         return [value.slice(0, equals), value.slice(equals + 1)];
       }));
       const primary = cookies.get("SAPISID") || cookies.get("__Secure-3PAPISID");
-      if (!primary) return "请先登录 YouTube，再添加到稍后再看。";
+      if (!primary) return login;
       if (!context?.client) return "YouTube 页面仍在加载，请稍后重试。";
       const now = Math.floor(Date.now() / 1000);
       const sign = async (type, value) => {
@@ -176,18 +181,18 @@ async function vclYouTubeLaterAddFromTab(tabId, videoId) {
       try {
         const response = await fetch(url, {
           method: "POST", headers, credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(8000),
-          body: JSON.stringify({context, playlistId: "WL", actions: [{action: "ACTION_ADD_VIDEO", addedVideoId: id}]}),
+          body: JSON.stringify({context, playlistId: "WL", actions: [action]}),
         });
         if (response.status === 401 || response.status === 403) return `YouTube 拒绝了当前登录状态（HTTP ${response.status}）。请在 YouTube 确认登录后重试。`;
-        if (!response.ok) return `YouTube 添加失败（HTTP ${response.status}）。`;
+        if (!response.ok) return `YouTube ${label}失败（HTTP ${response.status}）。`;
         const result = await response.json();
-        return result.status === "STATUS_SUCCEEDED" ? null : "YouTube 未确认添加，请刷新列表后查看。";
+        return result.status === "STATUS_SUCCEEDED" ? null : `YouTube 未确认${label}，请刷新列表后查看。`;
       } catch {
         return "未收到 YouTube 的确认，请刷新列表后查看。";
       }
     },
   });
-  if (!reply || reply.result !== null) throw new Error(reply?.result || "未收到 YouTube 的添加结果。");
+  if (!reply || reply.result !== null) throw new Error(reply?.result || "未收到 YouTube 的列表更新结果。");
 }
 
 async function vclYouTubeLaterAdd(item, choose = false) {
