@@ -324,9 +324,13 @@ function infer(worker, samples, job, onStep) {
 function draftResult(job, draft) {
   const transcript = mergeSegments(draft.partialSegments) || "[音轨未检出语音]";
   const degradedSegments = draft.partialSegments.filter(segment => segment.degraded).length;
+  const timeScale = job.media.captureRate ?? 1;
   const segments = draft.partialSegments.filter(segment => segment.text || segment.degraded)
-    .map(({start, end, text, degraded}) => ({startSec: start / SAMPLE_RATE, endSec: end / SAMPLE_RATE,
+    .map(({start, end, text, degraded}) => ({startSec: start / SAMPLE_RATE * timeScale, endSec: end / SAMPLE_RATE * timeScale,
       text: degraded ? "[该段识别异常]" : text}));
+  if (job.media.captureRate && !segments.length) {
+    return {phase: "error", message: "采集的音轨中没有识别到语音。请确认视频有声后重试。"};
+  }
   return {phase: "ready", transcript, segments, degradedSegments, language: draft.language || job.language, title: job.media.title,
     author: job.media.author, description: job.media.description};
 }
@@ -434,7 +438,7 @@ async function run(job) {
       samples = decoded.samples;
       await pauseAtBoundary(job);
     } else {
-      const blob = job.local ? await vclLocalMedia(job.id) : await download(job);
+      const blob = job.local || job.media.captureRate ? await vclLocalMedia(job.id) : await download(job);
       signal.throwIfAborted();
       await pauseAtBoundary(job);
       await report(job, {phase: "processing", step: "decoding"});
@@ -474,7 +478,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return true;
   } else if (message.type === "defer-close") {
     scheduleIdle();
-    reply(Boolean(worker) || modelPreparations > 0);
+    reply(Boolean(worker) || modelPreparations > 0 || vclPlaybackCaptures.size > 0);
   } else if (message.type === "set-background-mode") {
     for (const job of [active, paused]) {
       if (!job?.queued) continue;

@@ -160,6 +160,8 @@
   let activeRequest;
   let offerTranscription = false;
   let youtubeAudioUnavailable = false;
+  let youtubePlaybackBlocked = false;
+  let playbackCapture;
   let jobPhase;
   let recordedSubtitle;
   let pendingAction;
@@ -263,13 +265,14 @@
   function updateRetry() {
     const video = currentVideo();
     const failed = Boolean(failedAction && failedAction.key === video?.key);
-    recovery.hidden = copy.disabled || !failed;
+    recovery.hidden = copy.disabled || !failed || youtubePlaybackBlocked;
     retryRead.hidden = video?.site !== "bilibili";
     retry.hidden = copy.disabled || failed || !recordedSubtitle?.warning;
     if (retry.hidden) retry.open = false;
     transcribe.hidden = video?.site !== "youtube" || Boolean(recordedSubtitle);
     transcribe.disabled = copy.disabled;
-    transcribe.textContent = youtubeAudioUnavailable ? "导入文件转录" : "本地转录";
+    transcribe.textContent = youtubePlaybackBlocked ? "从头采集字幕"
+      : youtubeAudioUnavailable ? "导入文件转录" : "本地转录";
     for (const button of notes.querySelectorAll("button")) button.disabled = copy.disabled;
   }
 
@@ -358,6 +361,8 @@
           if (!status.textContent || status.textContent === previousWarning) status.textContent = recordedSubtitle.warning;
           showSubtitleStats(recordedSubtitle.stats);
         }
+      } else if (result.captureFailure && !playbackCapture) {
+        showJob({phase: "error", ...result.captureFailure});
       } else if (invalidate && recordedSubtitle) {
         recordedSubtitle = undefined;
         status.textContent = "";
@@ -398,8 +403,11 @@
       displayedKey = key;
       activeRequest?.abort();
       activeRequest = undefined;
+      playbackCapture?.abort();
+      playbackCapture = undefined;
       offerTranscription = false;
       youtubeAudioUnavailable = false;
+      youtubePlaybackBlocked = false;
       copy.disabled = Boolean(watchLaterSelection);
       summarize.disabled = copy.disabled;
       resetCopyFeedback();
@@ -710,8 +718,9 @@
   function updateProgress(message) {
     const processing = message.phase === "processing";
     const downloading = message.phase === "downloading";
-    progress.hidden = !processing && !downloading;
-    if (message.total && (processing || downloading)) {
+    const capturing = message.phase === "capturing";
+    progress.hidden = !processing && !downloading && !capturing;
+    if (message.total && (processing || downloading || capturing)) {
       progress.max = message.total;
       progress.value = downloading ? message.received : message.completed;
     } else {
@@ -721,6 +730,8 @@
       const bytes = (message.received / 1024 ** 2).toFixed(1);
       metrics.textContent = message.total
         ? `已下载 ${Math.floor(100 * message.received / message.total)}% · ${bytes} MB` : `已下载 ${bytes} MB`;
+    } else if (capturing && message.total > 0) {
+      metrics.textContent = `已采集 ${Math.min(100, Math.floor(100 * message.completed / message.total))}%`;
     } else if (processing && message.total) {
       const seconds = message.remainingSeconds;
       const estimate = seconds >= 60 ? `${Math.ceil(seconds / 60)} 分钟` : `${seconds} 秒`;
@@ -737,11 +748,15 @@
 
   function showJob(message) {
     jobPhase = message.phase;
+    if (jobPhase === "ready") youtubePlaybackBlocked = false;
+    if (jobPhase === "error" && ["youtube-audio-unavailable", "youtube-media-forbidden"].includes(message.code)) {
+      youtubePlaybackBlocked = true;
+    }
     youtubeAudioUnavailable = jobPhase === "error" && message.code === "youtube-audio-unavailable";
     if (jobPhase === "error" && pendingAction) failedAction = pendingAction;
     else if (jobPhase !== "error") failedAction = undefined;
     if (jobPhase === "ready") rememberSubtitle(message, currentVideo());
-    const foreground = ["resolving", "downloading", "processing"].includes(jobPhase);
+    const foreground = ["resolving", "downloading", "processing", "capturing"].includes(jobPhase);
     copy.disabled = foreground || ["checking", "priority", "queued", "model-needed"].includes(jobPhase);
     summarize.disabled = copy.disabled;
     const modelDownloading = jobPhase === "downloading" && message.step === "model";
@@ -761,6 +776,7 @@
     }
     resetCopyFeedback();
     cancel.hidden = !foreground && !["checking", "priority", "model-needed"].includes(jobPhase);
+    cancel.textContent = jobPhase === "capturing" ? "取消采集" : "取消转录";
     const warning = subtitleWarning(message);
     updateRetry();
     const text = {
@@ -768,6 +784,7 @@
       priority: message.subtitleTimedOut ? "站内字幕读取超时，已安排本地转录…" : "已优先安排，等待转录开始…",
       resolving: "优先处理当前视频，正在查找音轨…",
       downloading: message.step === "model" ? "首次转录 · 正在下载语音模型…" : "优先转录 · 正在下载音轨…",
+      capturing: "正在采集播放音频，请保持视频有声播放。",
       queued: message.running ? "当前视频正在转录，完成后可复制全文。" : "已加入后台转录队列。",
       ready: warning || message.storageWarning || "",
       canceled: message.message || "已取消本次请求。",
@@ -889,6 +906,7 @@
     if (!url) return;
     activeRequest?.abort();
     activeRequest = undefined;
+    playbackCapture?.abort();
     showJob({phase: "canceled"});
     void sendBackground({type: "vcl-cancel-transcription", url}).catch(() => {});
   });
@@ -903,6 +921,10 @@
       ? sendBackground({type: "vcl-ai-permission", url: video.url, platform}).catch(() => false) : undefined};
     if (recordedSubtitle?.key === video.key) {
       await completeAction(video);
+      return;
+    }
+    if (youtubePlaybackBlocked) {
+      status.textContent = "音轨暂不可下载。请点击「从头采集字幕」。";
       return;
     }
     if (video.site === "bilibili") {
@@ -948,6 +970,29 @@
   async function transcribeYouTube() {
     const video = currentVideo();
     if (video?.site !== "youtube" || recordedSubtitle || copy.disabled) return;
+    if (youtubePlaybackBlocked) {
+      const player = document.querySelector("#movie_player video, ytd-watch-flexy video");
+      if (!player) {
+        status.textContent = "请等待播放器加载后再采集。";
+        return;
+      }
+      const capture = new AbortController();
+      playbackCapture = capture;
+      showJob({phase: "capturing"});
+      status.textContent = "请在浏览器窗口中选择「此标签页」并共享标签页音频。";
+      try {
+        await vclCaptureYouTubePlayback(player, {url: video.url, signal: capture.signal, onReady: () => {
+          if (player.paused) status.textContent = "已共享标签页，请点击播放。";
+        }});
+        if (playbackCapture === capture && currentVideo()?.key === video.key) showJob({phase: "queued"});
+      } catch (error) {
+        if (!capture.signal.aborted && currentVideo()?.key === video.key) showJob({phase: "error",
+          message: error.name === "NotAllowedError" ? "音频共享未开始。可重新点击「从头采集字幕」。" : error.message});
+      } finally {
+        if (playbackCapture === capture) playbackCapture = undefined;
+      }
+      return;
+    }
     if (!youtubeAudioUnavailable) {
       await startTranscription(video);
       return;

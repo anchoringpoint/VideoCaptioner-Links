@@ -25,7 +25,7 @@
       paused: "转录已暂停", cooling: "低占用等待", loading: "加载语音模型",
       decoding: "解码音轨", model: "下载语音模型",
     };
-    const label = steps[state?.step] ?? (state?.phase === "downloading" ? "下载音轨"
+    const label = steps[state?.step] ?? (state?.phase === "capturing" ? "采集播放音频" : state?.phase === "downloading" ? "下载音轨"
       : Number.isFinite(state?.completed) ? "正在转录" : "正在准备字幕");
     const current = state?.completed ?? state?.received;
     return state?.total > 0 && Number.isFinite(current)

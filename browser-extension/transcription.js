@@ -220,8 +220,9 @@
       const cacheKeys = part?.cacheKeys ?? [video.url];
       const canonicalUrl = cacheKeys.find(url => url.includes("/video/BV")) ?? cacheKeys[0];
       const source = requestedLanguage ? "manual" : language;
-      const draftKey = `${requestedLanguage ? "manual:" : ""}${language}:${part?.cid ?? ""}:${canonicalUrl}`;
-      const legacyDraftKey = !requestedLanguage && language === "auto"
+      const draftKey = queued?.captureRate ? `capture:${queued.id}`
+        : `${requestedLanguage ? "manual:" : ""}${language}:${part?.cid ?? ""}:${canonicalUrl}`;
+      const legacyDraftKey = !queued?.captureRate && !requestedLanguage && language === "auto"
         ? `${video.site === "bilibili" ? "zh" : "en"}:${part?.cid ?? ""}:${canonicalUrl}` : undefined;
       if (part && !checkedPart && !requestedLanguage && !(queued?.siteCheckedAt > Date.now() - 600_000)) {
         const subtitles = await readBilibiliSubtitles(part, task.controller.signal).catch(error => {
@@ -236,10 +237,11 @@
       }
       const {backgroundTranscriptionMode} = queued
         ? await chrome.storage.local.get("backgroundTranscriptionMode").catch(() => ({})) : {};
-      const lowUsage = Boolean(queued) && backgroundTranscriptionMode !== "fast";
+      const lowUsage = Boolean(queued && !queued.captureRate) && backgroundTranscriptionMode !== "fast";
       if (task.canceled) return {canceled: true};
       if (needsVideoInfo) await showState(tabId, video.url, {phase: "resolving"});
-      const media = part ? await bilibiliAudio(part, lowUsage).catch(error => {
+      const media = queued?.captureRate ? {captureRate: queued.captureRate, title: queued.title}
+        : part ? await bilibiliAudio(part, lowUsage).catch(error => {
         throw new Error(`无法获取 B 站音轨地址。${bilibiliRequestProblem(error)}`);
       }) : await prepareYouTubeMedia(video, language, {tabId, audioOnly: Boolean(requestedLanguage)});
       if (media.transcript) {
@@ -277,6 +279,10 @@
   }
 
   async function cancel(tabId, url, navigating = false) {
+    if (await hasJobPage()) {
+      void chrome.runtime.sendMessage({target: "vcl-playback-capture", type: "capture-cleanup", tabId, url, navigating})
+        .catch(() => {});
+    }
     const matches = otherUrl => navigating ? otherUrl !== url : otherUrl === url;
     const lookup = subtitleLookups.get(tabId);
     if (lookup && matches(lookup.url)) lookup.controller.abort();
@@ -351,6 +357,12 @@
     }
   }
 
+  async function releaseCapturedMedia(task) {
+    if (!task.captureRate) return;
+    await vclRemoveLocalMedia(task.id).catch(() => {});
+    delete task.captureRate;
+  }
+
   async function finish(job, queue) {
     let state = job.state;
     if (job.local) {
@@ -385,6 +397,7 @@
         }
       }
       if (task) {
+        await releaseCapturedMedia(task);
         if (state.code === "youtube-media-forbidden") {
           const playing = await findYouTubePlaybackTab(vclVideoPage(job.url));
           if (playing && playing.id !== state.checkedTabId) updateTask(task, "queued");
@@ -530,6 +543,7 @@
       await saveQueue(queue);
       const result = await start(undefined, vclVideoPage(item.url), item);
       if (result.ok) return;
+      if (!result.busy) await releaseCapturedMedia(item);
       updateTask(item, modelQueueStatus(result), result.error);
       if (result.code === "youtube-audio-unavailable") {
         item.waitingForYouTubeVideo = true;
@@ -624,7 +638,10 @@
       const alternate = await readSavedSubtitle(link, language).catch(() => undefined);
       if (alternate) return {saved: alternate};
     }
-    return {queued: task && pending(task) && (!task.automatic
+    const captureFailure = video.site === "youtube" && task?.status === "error" && task.waitingForYouTubeVideo
+      ? {message: task.message, code: /HTTP 403/i.test(task.message) ? "youtube-media-forbidden" : "youtube-audio-unavailable"}
+      : undefined;
+    return {captureFailure, queued: task && pending(task) && (!task.automatic
       || automaticAllowed(task, settings)) ? task.status : undefined};
   }
 
@@ -766,6 +783,7 @@
             if (active?.id === task.id && terminal(active)) {
               await finish(active, queue);
             } else {
+              await releaseCapturedMedia(task);
               updateTask(task, "canceled");
               await saveQueue(queue);
               if (active?.id === task.id || (await jobStatus("paused"))?.id === task.id) {
@@ -1088,6 +1106,17 @@
       await chrome.tabs.create({url: workbenchPage});
       return true;
     }
+    if (message.type === "vcl-youtube-capture-open") {
+      if (video.site !== "youtube" || tab.incognito || !(message.rate > 0 && message.rate <= 16)) {
+        throw new Error("请在 YouTube 播放页开始采集。");
+      }
+      const id = crypto.randomUUID();
+      await ensureJobPage();
+      const result = await chrome.runtime.sendMessage({target: "vcl-playback-capture", type: "capture-open",
+        id, tabId, url: video.url, title: tab.title, rate: message.rate});
+      if (result !== true) throw new Error(result?.error || "无法启动音频采集。");
+      return {id};
+    }
     if (message.type === "vcl-save-youtube") {
       if (video.site !== "youtube" || typeof message.result?.transcript !== "string") return false;
       await saveSubtitle([video.url], "site", message.result);
@@ -1232,6 +1261,24 @@
   vclStartLaterLibrary({syncBilibili: syncWatchLater, reconcileYouTube, queueSnapshot, changeQueue});
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type === "vcl-offscreen-captured" && sender.url === offscreenPage) {
+      serialQueue(async () => {
+        const video = vclVideoPage(message.url);
+        if (video?.site !== "youtube" || !VCL_LOCAL_ID.test(message.id)) throw new Error("采集音频来源无效。");
+        const queue = await readQueue();
+        const previous = queue.find(item => item.url === video.url && item.status !== "running");
+        if (previous) await releaseCapturedMedia(previous);
+        const next = {...queueItem({url: video.url, urls: [video.url], title: message.title}),
+          id: message.id, captureRate: message.rate};
+        await saveQueue([next, ...queue.filter(item => item !== previous)]);
+        await ensureQueueAlarm();
+      }).then(async () => {
+        await showState(message.tabId, message.url, {phase: "queued"});
+        reply(true);
+        void runQueue().catch(() => {});
+      }, error => reply({error: error.message}));
+      return true;
+    }
     if (message?.type === "vcl-youtube-playlist-progress") {
       const page = vclVideoPage(sender.url);
       if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || sender.tab?.incognito
@@ -1336,7 +1383,7 @@
         .then(reply, () => reply(false));
       return true;
     }
-    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status", "vcl-save-youtube", "vcl-open-workbench",
+    if (!["vcl-transcribe", "vcl-cancel-transcription", "vcl-video-navigated", "vcl-subtitle-status", "vcl-save-youtube", "vcl-open-workbench", "vcl-youtube-capture-open",
       "vcl-launch-ai", "vcl-copy-ai-fallback"].includes(message?.type)) {
       return false;
     }
