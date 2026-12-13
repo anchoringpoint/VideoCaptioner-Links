@@ -213,7 +213,7 @@
       if (task.canceled) return {canceled: true};
       console.warn("VideoCaptioner background transcription:", error);
       return {error: error.name === "Error" ? error.message : "获取音轨失败。请检查网络后重试。",
-        code: error.cause === "youtube-audio-unavailable" ? error.cause : undefined};
+        code: ["youtube-audio-unavailable", "youtube-tab-needed"].includes(error.cause) ? error.cause : undefined};
     } finally {
       starting = undefined;
       void closeIdle();
@@ -258,12 +258,16 @@
       : settings.watchLaterAuto !== false && settings.watchLaterSync?.ok;
   }
 
-  async function readQueuedYouTube(video, language) {
-    const tabs = (await chrome.tabs.query({url: "https://www.youtube.com/*", status: "complete"}))
+  async function readyYouTubeTabs() {
+    return (await chrome.tabs.query({url: "https://www.youtube.com/*", status: "complete"}))
       .filter(tab => !tab.incognito && Number.isInteger(tab.id));
+  }
+
+  async function readQueuedYouTube(video, language) {
+    const tabs = await readyYouTubeTabs();
     const playing = tabs.find(tab => vclVideoPage(tab.url)?.key === video.key);
     const source = playing ?? tabs.find(tab => tab.active) ?? tabs[0];
-    if (!source) throw new Error("请保留一个已加载的 YouTube 标签页，稍后再看任务会重试。");
+    if (!source) throw new Error("打开 YouTube 后自动准备字幕。", {cause: "youtube-tab-needed"});
     let response;
     try {
       const [page] = await chrome.scripting.executeScript({
@@ -272,7 +276,11 @@
       response = page?.result;
     } catch (error) {
       const message = error.message || "";
-      const problem = /no tab|frame.*removed/i.test(message) ? "读取时 YouTube 标签页已关闭或切换，将自动重试。"
+      const unavailable = /no tab|frame.*removed/i.test(message);
+      if (unavailable && !(await readyYouTubeTabs()).length) {
+        throw new Error("打开 YouTube 后自动准备字幕。", {cause: "youtube-tab-needed"});
+      }
+      const problem = unavailable ? "读取时 YouTube 标签页已关闭或切换，将自动重试。"
         : /permission|cannot access/i.test(message) ? "扩展需要 YouTube 网站访问权限。请在 Edge 扩展菜单授权后重试。"
           : "读取 YouTube 视频资料超时或连接中断，将自动重试。";
       response = {error: problem};
@@ -313,6 +321,7 @@
       delete task.degradedSegments;
     }
     delete task.waitingForYouTubeVideo;
+    delete task.waitingForYouTubeTab;
     if (status === "error" && task.automatic) {
       const step = Math.min(task.failures ?? 0, retryMinutes.length - 1);
       task.retryAt = Date.now() + retryMinutes[step] * 60_000;
@@ -477,9 +486,10 @@
         return;
       }
       const now = Date.now();
-      const item = queue.find(task => task.automatic
+      const available = queue.some(task => task.waitingForYouTubeTab) && (await readyYouTubeTabs()).length > 0;
+      const item = queue.find(task => (!task.waitingForYouTubeTab || available) && (task.automatic
         ? automaticAllowed(task, settings) && (pending(task) || (task.status === "error" && task.retryAt <= now))
-        : pending(task));
+        : pending(task)));
       if (!item) {
         const retryingYouTube = queue.some(task => task.automatic && task.status === "error" && task.retryAt > now
           && vclVideoPage(task.url)?.site === "youtube" && automaticAllowed(task, settings));
@@ -493,7 +503,13 @@
       await saveQueue(queue);
       const result = await start(undefined, vclVideoPage(item.url), item);
       if (result.ok) return;
-      updateTask(item, modelQueueStatus(result), result.error);
+      const waitingForTab = result.code === "youtube-tab-needed";
+      updateTask(item, waitingForTab ? "queued" : modelQueueStatus(result), result.error);
+      if (waitingForTab) {
+        item.waitingForYouTubeTab = true;
+        delete item.retryAt;
+        delete item.failures;
+      }
       if (result.code === "youtube-audio-unavailable") {
         item.waitingForYouTubeVideo = true;
         delete item.retryAt;
@@ -735,7 +751,7 @@
           }
         }
       }
-      if (queue.some(pending)) await ensureQueueAlarm();
+      if (queue.some(task => pending(task) && !task.waitingForYouTubeTab)) await ensureQueueAlarm();
       await saveQueue(queue);
       return {queue};
     });
@@ -870,7 +886,7 @@
       const retry = queue.filter(task => {
         if (!task.automatic || task.status !== "error") return false;
         if (vclVideoPage(task.url)?.site === "youtube") {
-          return /^(?:No tab with id:|平台页面没有加载完成|YouTube 播放页(?:尚未就绪|还在加载))/i.test(task.message);
+          return /^(?:No tab with id:|平台页面没有加载完成|YouTube 播放页(?:尚未就绪|还在加载)|请保留一个已加载的 YouTube 标签页)/i.test(task.message);
         }
         return task.message === PARTIAL_TRANSCRIPTION_MESSAGE
           || /^无法读取站内字幕。(?:连接失败|请求超时)/.test(task.message)
@@ -895,18 +911,20 @@
     void startWatching().catch(() => {});
   }
 
-  function retryOnYouTubeVideoOpen(address) {
+  function resumeYouTubeOnTabOpen(address) {
+    if (!address?.startsWith("https://www.youtube.com/")) return;
     const video = vclVideoPage(address);
-    if (video?.site !== "youtube") return;
     void serialQueue(async () => {
       const settings = await chrome.storage.local.get(["watchLaterQueue", ...queueSettings]);
       const queue = settings.watchLaterQueue ?? [];
-      const task = queue.find(item => item.url === video.url && item.automatic
+      const task = queue.find(item => item.url === video?.url && item.automatic
         && item.status === "error" && item.waitingForYouTubeVideo);
-      if (!task || !automaticAllowed(task, settings)) return false;
-      updateTask(task, "queued");
-      await saveQueue(queue);
-      return true;
+      if (task && automaticAllowed(task, settings)) {
+        updateTask(task, "queued");
+        await saveQueue(queue);
+        return true;
+      }
+      return queue.some(item => item.waitingForYouTubeTab && (!item.automatic || automaticAllowed(item, settings)));
     }).then(retry => { if (retry) void runQueue().catch(() => {}); }).catch(() => {});
   }
 
@@ -1021,7 +1039,7 @@
         youtubeWatchLaterSync: {ok: true, at: library.syncedAt, more: library.more}};
       if (JSON.stringify(queue) !== previousQueueJson) stored.watchLaterQueue = queue;
       await chrome.storage.local.set(stored);
-      if (queue.some(pending)) await ensureQueueAlarm();
+      if (queue.some(task => pending(task) && !task.waitingForYouTubeTab)) await ensureQueueAlarm();
     });
     void result.then(runQueue).catch(() => {});
     return result;
@@ -1273,7 +1291,7 @@
     else if (change.url) void cancel(tabId, videoUrl(change.url), true).catch(() => {});
     syncOnWatchLaterOpen(change.url ?? (change.status === "complete" ? tab.url : undefined));
     if (!tab.incognito && tab.status === "complete" && (change.url || change.status === "complete")) {
-      retryOnYouTubeVideoOpen(tab.url);
+      resumeYouTubeOnTabOpen(tab.url);
     }
   });
   chrome.tabs.onActivated.addListener(({tabId}) => {

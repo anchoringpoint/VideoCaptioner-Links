@@ -227,6 +227,7 @@
       return task.local ? "正在读取本地文件" : "正在查找字幕和音轨";
     }
     if (!automatic && task.automatic && task.status === "queued") return "自动转录已暂停";
+    if (task.waitingForYouTubeTab) return task.message;
     if (task.status === "error" && task.retryAt && automatic) {
       const minutes = Math.max(1, Math.ceil((task.retryAt - Date.now()) / 60_000));
       const when = minutes >= 60 ? `约 ${Math.ceil(minutes / 60)} 小时后` : `约 ${minutes} 分钟后`;
